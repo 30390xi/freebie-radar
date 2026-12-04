@@ -46,7 +46,8 @@ export async function resolveWebhookTarget(url: URL, resolver = lookup, allowPri
 }
 
 /** DNS validated once, then pinned in the actual socket lookup; redirects are never followed. */
-export async function postWebhook(urlString: string, text: string, secret = "", resolver = lookup): Promise<void> {
+/** extra 会合并进请求体（信息雷达用它附带结构化的命中列表），不传时与旧格式完全一致。 */
+export async function postWebhook(urlString: string, text: string, secret = "", resolver = lookup, extra?: Record<string, unknown>): Promise<void> {
   const url = validateWebhookUrl(urlString);
   const signal = AbortSignal.timeout(15_000);
   const target = await Promise.race([
@@ -72,6 +73,6 @@ export async function postWebhook(urlString: string, text: string, secret = "", 
       else reject(new Error(status >= 300 && status < 400 ? "Webhook 不允许重定向，请填写最终地址" : `Webhook 返回 ${status}`));
     });
     req.on("error", reject);
-    req.end(JSON.stringify({ source: "freebie-radar", text, sentAt: new Date().toISOString() }));
+    req.end(JSON.stringify({ ...(extra ?? {}), source: "freebie-radar", text, sentAt: new Date().toISOString() }));
   });
 }

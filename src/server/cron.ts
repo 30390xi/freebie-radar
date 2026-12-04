@@ -1,7 +1,8 @@
 import { config } from "./config.ts";
-import { all } from "./db.ts";
+import { all, get } from "./db.ts";
 import { hasCookieConfiguredForSource } from "./cookie-store.ts";
 import { runSource } from "./collectors/index.ts";
+import { hostKeyOf, KeyedPool } from "./radar/pool.ts";
 
 /** 极简 5 段 cron 匹配：分 时 日 月 周；支持 * , - /。 */
 export function matchCron(expr: string, date: Date, utc = false): boolean {
@@ -35,10 +36,13 @@ export function matchField(field: string, value: number, min: number, max: numbe
 
 
 export function listDueSourceIds(): string[] {
+  // 连续失败的源按 间隔 × 2^失败次数 退避（最多 16 倍，且最多比正常间隔多等 6 小时），恢复成功后立即回到正常节奏。
+  // kind = 'search' 是主动搜索结果的落库源，由监控任务驱动，不在这里调度。
   const due = all<{ id: string; kind: string; interval_sec: number; last_run_at: string | null }>(
     `SELECT id, kind, interval_sec, last_run_at FROM sources
-      WHERE enabled = 1
-        AND (last_run_at IS NULL OR datetime(last_run_at, '+' || interval_sec || ' seconds') <= datetime('now'))
+      WHERE enabled = 1 AND kind != 'search'
+        AND (last_run_at IS NULL OR datetime(last_run_at,
+              '+' || MIN(interval_sec * (1 << MIN(fail_streak, 4)), interval_sec + 21600) || ' seconds') <= datetime('now'))
       ORDER BY last_run_at IS NOT NULL, last_run_at ASC`,
   );
   const filter = config.enabledSources;
@@ -51,42 +55,67 @@ export function listDueSourceIds(): string[] {
     .map((s) => s.id);
 }
 
+/** 采集源对应的「目标主机」：同一主机上的源串行跑，不同主机之间并行。 */
+const hostKeyCache = new Map<string, { key: string; at: number }>();
+export function sourceHostKey(sourceId: string): string {
+  const cached = hostKeyCache.get(sourceId);
+  if (cached && Date.now() - cached.at < 60_000) return cached.key;
+  const row = get<{ kind: string; config: string }>("SELECT kind, config FROM sources WHERE id = ?", sourceId);
+  let key = row?.kind ?? sourceId;
+  try {
+    const cfg = JSON.parse(row?.config ?? "{}") as { feeds?: { url?: string }[]; url?: string };
+    const url = cfg.feeds?.[0]?.url ?? cfg.url;
+    if (url) key = hostKeyOf(url, key);
+  } catch {
+    /* 配置损坏时按 kind 分组 */
+  }
+  hostKeyCache.set(sourceId, { key, at: Date.now() });
+  return key;
+}
+
+let sourcePool: KeyedPool | null = null;
+export function sourcePoolStats(): { inFlight: number; concurrency: number } {
+  return { inFlight: sourcePool?.inFlight() ?? 0, concurrency: sourcePool?.capacity() ?? config.sourceConcurrency };
+}
+
 /**
- * 按每个源自己的 interval_sec 轮询：到点就跑，串行执行避免打爆上游。
- * 送码类源设 60-120 秒，日报/清单/Cookie 托管源设半小时至数小时。
+ * 按每个源自己的 interval_sec 轮询，到点就跑：
+ * - 不同主机的源并行（默认 3 个，SOURCE_CONCURRENCY 可调），一个慢源不再拖住所有源；
+ * - 同一主机的源串行，并在两次之间留 SOURCE_GAP_MS，避免 Reddit 一类站点 429。
  */
 export function startIntervalScheduler(task: {
   log?: (m: string) => void;
   tickMs?: number;
+  concurrency?: number;
 } = {}): void {
   const log = task.log ?? ((m: string) => console.log(m));
   const tickMs = task.tickMs ?? 30_000;
-  let busy = false;
+  const pool = new KeyedPool(task.concurrency ?? config.sourceConcurrency);
+  sourcePool = pool;
 
-  const tick = async () => {
-    if (busy) return;
-    busy = true;
+  const tick = () => {
     try {
       for (const id of listDueSourceIds()) {
-        try {
-          await runSource(id);
-        } catch (err) {
-          log(`[cron] ${id} 失败: ${err instanceof Error ? err.message : String(err)}`);
-        }
+        if (pool.isBusy(id)) continue;
+        pool.tryRun(id, sourceHostKey(id), config.sourceGapMs, async () => {
+          try {
+            await runSource(id);
+          } catch (err) {
+            log(`[cron] ${id} 失败: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        });
       }
-      // Epic 自动领取：内部自带「间隔到了才跑」的闸门与并发锁，不阻塞采集主循环
     } catch (err) {
       log(`[cron] 调度异常: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      busy = false;
     }
   };
 
-  void tick();
-  const timer = setInterval(() => void tick(), tickMs);
+  tick();
+  // 每 5 秒看一次空位：并行槽位一空出来就补上，不用等满一个 tick
+  const timer = setInterval(tick, Math.min(tickMs, 5_000));
   timer.unref?.();
   intervalTimer = timer;
-  log(`[cron] interval scheduler started (tick=${tickMs}ms)`);
+  log(`[cron] interval scheduler started (concurrency=${pool.capacity()})`);
 }
 
 let intervalTimer: NodeJS.Timeout | null = null;

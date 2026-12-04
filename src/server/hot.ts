@@ -184,6 +184,7 @@ export function buildHotReport(windowHours = 24, rawScope?: string): HotReport {
             COALESCE(published_at, first_seen_at) AS publishedAt
        FROM items
       WHERE status = 'active'
+        AND source_id NOT LIKE 'search-%'
         AND (ai_keep = 1 OR ai_keep IS NULL)
         AND (kind IS NULL OR kind != 'noise')
         AND COALESCE(published_at, first_seen_at) >= ?

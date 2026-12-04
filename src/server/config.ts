@@ -146,6 +146,26 @@ export const config = {
   rateLimitEnabled: bool("RATE_LIMIT_ENABLED", true),
   /** 仅 selfhost 可显式允许内网 Webhook，公开站始终禁止。 */
   webhookAllowPrivate: bool("WEBHOOK_ALLOW_PRIVATE", false),
+
+  /* ---- 信息雷达（监控任务） ---- */
+  /** 普通信息源同时采集几个（同一域名始终串行） */
+  sourceConcurrency: num("SOURCE_CONCURRENCY", 3),
+  /** 主动搜索任务并发数（同一域名始终串行，并按域名限速） */
+  radarConcurrency: num("RADAR_CONCURRENCY", 3),
+  /** 主动搜索最短间隔（秒），任何任务都不能比它更频繁 */
+  radarMinIntervalSec: num("RADAR_MIN_INTERVAL_SEC", 300),
+  /** 每个站级监控任务最多生成多少个主动搜索任务（搜索词 × 搜索源） */
+  radarMaxTasksPerMonitor: num("RADAR_MAX_TASKS_PER_MONITOR", 30),
+  /** 公开站个人监控任务的配额 */
+  radarUserMaxMonitors: num("RADAR_USER_MAX_MONITORS", 10),
+  radarUserMaxTasks: num("RADAR_USER_MAX_TASKS", 6),
+  radarUserMinIntervalSec: num("RADAR_USER_MIN_INTERVAL_SEC", 1800),
+  /** 公开站个人监控任务能否使用 AI 相关性判定（会消耗站点的 AI 额度） */
+  radarUserAi: bool("RADAR_USER_AI", false),
+  /** 命中记录保留天数；被命中的条目在此期间不会被数据清理删掉 */
+  radarHitDays: num("RADAR_HIT_DAYS", 90),
+  /** 允许自定义源/外部插件访问内网地址（仅自建站生效） */
+  radarAllowPrivateUrls: bool("RADAR_ALLOW_PRIVATE_URLS", false),
 } as const;
 
 /**

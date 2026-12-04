@@ -16,6 +16,7 @@ export default defineConfig({
     nav: [
       { text: "部署指南", link: "/deploy" },
       { text: "AI 部署", link: "/ai-deploy" },
+      { text: "信息雷达", link: "/radar" },
       { text: "数据源", link: "/data-sources" },
       { text: "推送系统", link: "/push" },
       { text: "在线演示", link: "https://radar.zichuanlan.top" },
@@ -26,6 +27,7 @@ export default defineConfig({
         text: "总览",
         items: [
           { text: "能力清单", link: "/features" },
+          { text: "信息雷达：自定义监控", link: "/radar" },
         ],
       },
       {

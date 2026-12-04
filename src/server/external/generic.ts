@@ -1,4 +1,5 @@
 import { pickStr, safeUrl, type ExternalHit, type ExternalProvider } from "./types.ts";
+import { extractHtmlList, feedToRawItems } from "../radar/extract.ts";
 
 /**
  * 配置式插件：只吃普通 JSON API，不执行任何用户提供的代码。
@@ -14,8 +15,21 @@ import { pickStr, safeUrl, type ExternalHit, type ExternalProvider } from "./typ
  *
  * 不给 listPath 时自动找响应里第一个「对象数组」，覆盖大多数搜索接口。
  * headers 里填的 token 会原样发给配置的域名，管理面板必须提示这一点。
+ *
+ * 也支持两种非 JSON 格式（format 字段）：
+ *   - "rss"：url 返回 RSS/Atom（例如 RSSHub 里带关键词参数的路由）；
+ *   - "html"：url 返回网页，用 CSS 选择器抽列表：itemSelector（必填）、titleSelector、linkSelector、
+ *     summarySelector、timeSelector、timeAttr、imageSelector。
  */
 type GenericSpec = {
+  format?: "json" | "rss" | "html";
+  itemSelector?: string;
+  titleSelector?: string;
+  linkSelector?: string;
+  summarySelector?: string;
+  timeSelector?: string;
+  timeAttr?: string;
+  imageSelector?: string;
   url?: string;
   method?: string;
   headers?: Record<string, string>;
@@ -80,6 +94,31 @@ export function createGenericProvider(row: {
 
       const res = await ctx.http.raw(outer, { method, headers, body, timeoutMs: ctx.timeoutMs });
       if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+      const format = spec.format === "rss" || spec.format === "html" ? spec.format : "json";
+      if (format !== "json") {
+        const limit = Math.min(Math.max(Number(spec.limit ?? ctx.limit) || ctx.limit, 1), MAX_LIMIT, ctx.limit);
+        const raws = format === "rss"
+          ? feedToRawItems(res.body, { limit, baseUrl: res.url || outer })
+          : extractHtmlList(res.body, {
+              itemSelector: pickStr(spec.itemSelector, 200),
+              titleSelector: pickStr(spec.titleSelector, 200) || undefined,
+              linkSelector: pickStr(spec.linkSelector, 200) || undefined,
+              summarySelector: pickStr(spec.summarySelector, 200) || undefined,
+              timeSelector: pickStr(spec.timeSelector, 200) || undefined,
+              timeAttr: pickStr(spec.timeAttr, 40) || undefined,
+              imageSelector: pickStr(spec.imageSelector, 200) || undefined,
+              limit,
+            }, res.url || outer);
+        return raws.map((r): ExternalHit => ({
+          title: r.title,
+          url: r.url,
+          summary: r.summary ?? null,
+          imageUrl: r.imageUrl ?? null,
+          publishedAt: r.publishedAt ?? null,
+          provider: row.id,
+          providerLabel: row.label,
+        }));
+      }
       let data: unknown;
       try {
         data = JSON.parse(res.body);

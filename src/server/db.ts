@@ -8,7 +8,10 @@ let dbGeneration = 0;
 
 const SCHEMA_VERSION = 1;
 
-const MIGRATIONS: string[] = [
+/** 迁移可以是 SQL 文本，也可以是函数（需要先探测表结构才能保证可重复执行时用函数）。 */
+type Migration = string | ((conn: DatabaseSync) => void);
+
+const MIGRATIONS: Migration[] = [
   /* v1 */ `
   CREATE TABLE IF NOT EXISTS sources (
     id           TEXT PRIMARY KEY,
@@ -552,7 +555,103 @@ const MIGRATIONS: string[] = [
   INSERT OR IGNORE INTO external_providers (id, label, builtin, enabled, config, sort, created_at)
     VALUES ('searxng', 'SearXNG · 网页搜索', 1, 0, '{"baseUrl":"","categories":""}', 30, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
   `,
+  /* v34：信息雷达 —— 源处理管线、监控任务、命中记录（兼作 AI/通知的持久化队列）、主动搜索任务、全文索引。
+     触发器只记录「哪些条目需要重建索引」，不调用自定义 SQL 函数：
+     这样 CLI、sqlite3 命令行等没注册函数的连接改 items 也不会报错，归一化统一由 JS 索引器完成。 */
+  (conn) => {
+    addColumnIfMissing(conn, "sources", "profile", "TEXT NOT NULL DEFAULT 'freebie'");
+    addColumnIfMissing(conn, "sources", "fail_streak", "INTEGER NOT NULL DEFAULT 0");
+    conn.exec(`
+  CREATE TABLE IF NOT EXISTS monitors (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    rule         TEXT NOT NULL,
+    sources      TEXT NOT NULL DEFAULT '{"mode":"all","ids":[]}',
+    search       TEXT NOT NULL DEFAULT '{"queries":[],"providers":[],"intervalSec":1800}',
+    ai           TEXT NOT NULL DEFAULT '{"enabled":false}',
+    notify       TEXT NOT NULL DEFAULT '{"mode":"off"}',
+    rule_version INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_monitors_owner ON monitors(owner_id, enabled);
+
+  CREATE TABLE IF NOT EXISTS monitor_hits (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id      INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    item_id         INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    matched_at      TEXT NOT NULL,
+    via             TEXT NOT NULL DEFAULT 'stream',
+    terms           TEXT NOT NULL DEFAULT '[]',
+    dup_of          INTEGER,
+    state           TEXT NOT NULL DEFAULT 'new',
+    ai_status       TEXT NOT NULL DEFAULT 'none',
+    ai_score        INTEGER,
+    ai_reason       TEXT,
+    ai_attempts     INTEGER NOT NULL DEFAULT 0,
+    ai_next_at      TEXT,
+    notify_status   TEXT NOT NULL DEFAULT 'none',
+    notify_after    TEXT,
+    notify_attempts INTEGER NOT NULL DEFAULT 0,
+    notify_error    TEXT,
+    notified_at     TEXT,
+    UNIQUE(monitor_id, item_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_mh_monitor_time ON monitor_hits(monitor_id, matched_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_mh_monitor_state ON monitor_hits(monitor_id, state, matched_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_mh_item ON monitor_hits(item_id);
+  CREATE INDEX IF NOT EXISTS idx_mh_ai_pending ON monitor_hits(ai_next_at) WHERE ai_status = 'pending';
+  CREATE INDEX IF NOT EXISTS idx_mh_notify_pending ON monitor_hits(notify_after) WHERE notify_status = 'pending';
+
+  CREATE TABLE IF NOT EXISTS monitor_tasks (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id       INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    provider         TEXT NOT NULL,
+    query            TEXT NOT NULL,
+    config           TEXT NOT NULL DEFAULT '{}',
+    interval_sec     INTEGER NOT NULL,
+    next_run_at      TEXT NOT NULL,
+    last_run_at      TEXT,
+    last_status      TEXT,
+    last_error       TEXT,
+    last_fetched     INTEGER NOT NULL DEFAULT 0,
+    last_new         INTEGER NOT NULL DEFAULT 0,
+    last_hits        INTEGER NOT NULL DEFAULT 0,
+    last_duration_ms INTEGER,
+    fail_streak      INTEGER NOT NULL DEFAULT 0,
+    baselined        INTEGER NOT NULL DEFAULT 0,
+    created_at       TEXT NOT NULL,
+    UNIQUE(monitor_id, provider, query)
+  );
+  CREATE INDEX IF NOT EXISTS idx_monitor_tasks_due ON monitor_tasks(next_run_at);
+
+  CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, tokenize = 'trigram', content = '', contentless_delete = 1);
+  CREATE TABLE IF NOT EXISTS search_dirty (item_id INTEGER PRIMARY KEY);
+  INSERT OR IGNORE INTO search_dirty (item_id) SELECT id FROM items;
+
+  CREATE TRIGGER IF NOT EXISTS items_search_insert AFTER INSERT ON items BEGIN
+    INSERT OR IGNORE INTO search_dirty (item_id) VALUES (new.id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS items_search_update AFTER UPDATE OF title, summary, content ON items
+  WHEN old.title IS NOT new.title OR old.summary IS NOT new.summary OR old.content IS NOT new.content
+  BEGIN
+    INSERT OR IGNORE INTO search_dirty (item_id) VALUES (new.id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS items_search_delete AFTER DELETE ON items BEGIN
+    DELETE FROM items_fts WHERE rowid = old.id;
+    DELETE FROM search_dirty WHERE item_id = old.id;
+  END;
+  `);
+  },
 ];
+
+function addColumnIfMissing(conn: DatabaseSync, table: string, column: string, ddl: string): void {
+  const cols = conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
 
 export function dbPath(): string {
   const p = config.databasePath;
@@ -591,7 +690,9 @@ export function migrate(): number {
   const row = conn.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const current = Number(row?.user_version ?? 0);
   for (let v = current; v < MIGRATIONS.length; v += 1) {
-    conn.exec(MIGRATIONS[v]!);
+    const step = MIGRATIONS[v]!;
+    if (typeof step === "function") step(conn);
+    else conn.exec(step);
     conn.exec(`PRAGMA user_version = ${v + 1}`);
   }
   return Math.max(current, MIGRATIONS.length);

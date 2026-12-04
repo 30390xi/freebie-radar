@@ -1,4 +1,5 @@
 import { all, get, run } from "./db.ts";
+import { config } from "./config.ts";
 
 /**
  * 数据保留策略：站点跑久了 items 会无限增长（现在已 7000+），
@@ -91,6 +92,9 @@ export function runCleanup(s?: RetentionSettings, dryRun = false): CleanupReport
   const now = Date.now();
   const iso = (days: number) => new Date(now - days * 86_400_000).toISOString();
   const deleted: Record<string, number> = {};
+  // 信息雷达命中过的条目在命中保留期内不删，否则监控时间线会出现「点开是空的」
+  const hitGuard = "AND NOT EXISTS (SELECT 1 FROM monitor_hits h WHERE h.item_id = items.id AND h.matched_at >= ?)";
+  const hitSince = iso(config.radarHitDays);
 
   const plans: { label: string; sql: string; params: (string | number)[] }[] = [
     {
@@ -98,21 +102,28 @@ export function runCleanup(s?: RetentionSettings, dryRun = false): CleanupReport
       sql: `DELETE FROM items
             WHERE starred = 0 AND NOT EXISTS (SELECT 1 FROM user_item_states uis WHERE uis.item_id = items.id AND uis.starred = 1)
               AND COALESCE(ai_keep, 0) != 1
-              AND COALESCE(published_at, first_seen_at) < ?`,
-      params: [iso(cfg.itemDays)],
+              AND COALESCE(published_at, first_seen_at) < ?
+              ${hitGuard}`,
+      params: [iso(cfg.itemDays), hitSince],
     },
     {
       label: "过期福利条目",
       sql: `DELETE FROM items
             WHERE starred = 0 AND NOT EXISTS (SELECT 1 FROM user_item_states uis WHERE uis.item_id = items.id AND uis.starred = 1)
               AND COALESCE(ai_keep, 0) = 1
-              AND COALESCE(published_at, first_seen_at) < ?`,
-      params: [iso(cfg.keptDays)],
+              AND COALESCE(published_at, first_seen_at) < ?
+              ${hitGuard}`,
+      params: [iso(cfg.keptDays), hitSince],
     },
     {
       label: "手动关闭的条目",
       sql: `DELETE FROM items WHERE starred = 0 AND NOT EXISTS (SELECT 1 FROM user_item_states uis WHERE uis.item_id = items.id AND uis.starred = 1) AND status = 'ignored' AND COALESCE(published_at, first_seen_at) < ?`,
       params: [iso(cfg.ignoredDays)],
+    },
+    {
+      label: "监控命中记录",
+      sql: "DELETE FROM monitor_hits WHERE matched_at < ?",
+      params: [hitSince],
     },
     {
       label: "推送日志",

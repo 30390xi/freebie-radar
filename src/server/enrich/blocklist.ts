@@ -62,7 +62,7 @@ export function compileRule(rule: BlockRule): (text: string, sourceId: string) =
 export function safeRegex(pattern: string): boolean {
   if (!pattern || pattern.length > 80 || /\\[1-9]|\(\?/.test(pattern)) return false;
   const tokens = pattern.replace(/\\./g, "_").replace(/\[(?:\\.|[^\]\\])*\]/g, "_");
-  if (/\)[*+?{]/.test(tokens) || (tokens.match(/[*+{]/g)?.length ?? 0) > 1) return false;
+  if (/\)[*+?{]/.test(tokens) || (tokens.match(/[*+?{]/g)?.length ?? 0) > 1) return false;
   try { new RegExp(pattern, "i"); return true; } catch { return false; }
 }
 

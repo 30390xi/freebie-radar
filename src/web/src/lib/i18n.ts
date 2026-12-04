@@ -24,6 +24,7 @@ import { EN_USERPUSH } from "./i18n/en/userpush.ts";
 import { EN_EXTERNAL } from "./i18n/en/external.ts";
 import { EN_ADMIN } from "./i18n/en/admin.ts";
 import { EN_MISC } from "./i18n/en/misc.ts";
+import { EN_RADAR } from "./i18n/en/radar.ts";
 
 export type Lang = "zh" | "en";
 
@@ -46,6 +47,7 @@ const EN: Record<string, string> = {
   ...EN_AI,
   ...EN_USERPUSH,
   ...EN_EXTERNAL,
+  ...EN_RADAR,
 };
 
 function isLang(value: unknown): value is Lang {

@@ -77,7 +77,15 @@ Instead of forcing every feed into a single freebie-only filter or dumping raw R
 - Set `ADMIN_TOKEN` (and optionally `ADMIN_HOSTS`) to keep browsing & daily digests public while protecting all configuration and mutation endpoints.
 - **Optional Public Multi-User Mode**: set `SITE_MODE=public` with LINUX DO or GitHub OAuth to isolate starred/read/hidden items, blocklists, personal Telegram Bot / Webhook (e.g. QQ bridges), and personal RSS tokens per user — with invite codes, user quota caps, and explicit personal vs `?workspace=site` admin scope switching. See [docs/accounts.md](docs/accounts.md).
 
-### 6. External Tools (Epic free-game claimer)
+### 6. Radar: custom keyword monitors
+- **Monitor = rule + sources + active search + AI check + notifications.** Rules support any/all/exclude keywords (whole-word for Latin terms, `*` for prefixes), safe regex, source ids (`rss-*`), category, kind, tag, domain, language, freshness and score, nested with AND / OR / NOT — edited in a simple form, a visual builder or JSON.
+- **Two paths:** new items from every connected source are matched in real time; Google News (zh/en), Bing News, Hacker News, GitHub, Bilibili, Weibo and any enabled external-search plugin are searched on a schedule (first run is a silent baseline). Per-host serialization, exponential backoff, durable schedule.
+- **One judge everywhere:** SQL (SQLite FTS5 trigram + indexed columns) only narrows candidates; a JS evaluator decides. Real-time matching, backfill, the editor's live preview and library search always agree, and Simplified/Traditional Chinese, full/half width and case all match each other.
+- **Pipelines:** each source is either *generic* (clean, dedupe, topic tags only) or *resource* (the original freebie/deal/news classification). Custom sources: RSS, web page lists via CSS selectors, or JSON APIs, with a test-fetch preview.
+- **Delivery:** instant / batched / daily digest, quiet hours, hourly caps, same-story folding, Telegram / webhook (structured payload) / personal channel; optional AI relevance scoring from a plain-language description, with "not relevant" feedback used as negative examples.
+- See [docs/radar.md](docs/radar.md) (Chinese).
+
+### 7. External Tools (Epic free-game claimer)
 - **The claimer is a separate project.** Claiming Epic freebies involves a real browser session and hCaptcha, which does not belong in a 100MB radar process. It ships as its own service (own process, own database, own panel); this repo only links to it.
 - Set `EPIC_CLAIMER_URL=https://your-claimer-host` and an **External Tools** card appears under Admin → Data sources → External Tools. Leave it unset and the card is not rendered — this project never claims anything itself.
 ---
@@ -270,6 +278,7 @@ These three sites rely on a logged-in browser session and front-end request sign
 
 Full documentation site: <https://zichuanlan.github.io/freebie-radar/>
 
+- [`docs/radar.md`](docs/radar.md) — Radar: custom monitors, rule syntax, active search, notifications & webhook payload, API
 - [`docs/deploy.md`](docs/deploy.md) — deployment, FlareSolverr & operations commands
 - [`docs/ai-deploy.md`](docs/ai-deploy.md) — hand deployment to an AI agent, with a verification checklist
 - [`docs/security.md`](docs/security.md) — public deployment, reverse proxy, rate limits & admin isolation
