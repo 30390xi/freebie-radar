@@ -83,6 +83,9 @@ type BackfillMode,
   runAiDedupBackfill,
 } from "./ai-admin.ts";
 import { promptSyncConfigured, readSyncState, syncPromptsNow } from "./enrich/prompt-sync.ts";
+import { registerRadarRoutes } from "./radar/routes.ts";
+import { normText } from "./radar/text.ts";
+import { FTS_MIN_CHARS, ftsPhrase } from "./radar/rule-sql.ts";
 import {
   getRetention,
   itemCounts,
@@ -275,7 +278,7 @@ function loadClusterPool(
   return all<ClusterPoolRow>(
     `SELECT id, title, title_key, url_key, canonical_id, category, kind, published_at, first_seen_at
        FROM items
-      WHERE status = 'active' AND kind IS ? AND category IS ?
+      WHERE status = 'active' AND kind IS ? AND category IS ? AND source_id NOT LIKE 'search-%'
         ${bounded ? "AND COALESCE(published_at, first_seen_at) >= ?" : ""}
       ORDER BY COALESCE(published_at, first_seen_at) DESC LIMIT ?`,
     kind ?? null,
@@ -454,6 +457,10 @@ function buildItemsQuery(
   if (q.source) {
     where.push("source_id = ?");
     params.push(q.source);
+    // 主动搜索落库的内容只属于发起搜索的监控任务，只有管理员能按源直接查看
+    if (q.source.startsWith("search-") && !scope.adminView) where.push("1 = 0");
+  } else {
+    where.push("source_id NOT LIKE 'search-%'");
   }
   if (q.category) {
     const cats = q.category.split(",").map((s) => s.trim()).filter(Boolean);
@@ -533,8 +540,15 @@ function buildItemsQuery(
     }
   }
   if (q.search) {
-    where.push("(title LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\')");
-    params.push(likePattern(q.search), likePattern(q.search));
+    // 原文模糊匹配 ∪ 全文索引（归一化后：简繁、全半角、大小写互通）；索引只会让结果变多，不会漏掉原来能搜到的
+    const normalized = normText(q.search);
+    if ([...normalized].length >= FTS_MIN_CHARS) {
+      where.push("(title LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\' OR id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?))");
+      params.push(likePattern(q.search), likePattern(q.search), ftsPhrase(normalized));
+    } else {
+      where.push("(title LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\')");
+      params.push(likePattern(q.search), likePattern(q.search));
+    }
   }
   // 标签筛选：tags 是 JSON 数组，用 json_each 精确匹配，不做 LIKE（避免 STEAM 命中 STEAM_KEY 之类）
   if (q.tag) {
@@ -737,6 +751,7 @@ export function registerApi(app: Hono) {
   });
 
   registerPublicCache(app);
+  registerRadarRoutes(app);
 
   app.get("/api/auth/check", (c) => {
     const id = identityOf(c);
@@ -922,6 +937,8 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     if (!row) return c.json({ error: "not found" }, 404);
     const id = identityOf(c);
     if (id.siteMode === "public" && !id.isAdmin && row.status !== "active") return c.json({ error: "not found" }, 404);
+    // 主动搜索落库的内容只属于发起搜索的人，在信息雷达里查看
+    if (!id.isAdmin && row.source_id.startsWith("search-")) return c.json({ error: "not found" }, 404);
     const pubUser = id.siteMode === "public" ? (id.user?.id ?? null) : null;
     const subKeywords =
       id.siteMode === "public" ? pubUser !== null ? loadUserSubscriptions(pubUser) : []

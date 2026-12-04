@@ -30,12 +30,12 @@ const parser = new XMLParser({
   processEntities: false,
 });
 
-function asArray<T>(v: T | T[] | undefined): T[] {
+export function asArray<T>(v: T | T[] | undefined): T[] {
   if (v === undefined || v === null) return [];
   return Array.isArray(v) ? v : [v];
 }
 
-function textOf(v: unknown): string {
+export function textOf(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return v;
   if (typeof v === "number") return String(v);
@@ -60,7 +60,7 @@ function categoriesOf(v: unknown): string[] {
     })
     .filter(Boolean);
 }
-function mediaUrlOf(v: unknown, base: string): string | null {
+export function mediaUrlOf(v: unknown, base: string): string | null {
   for (const entry of asArray(v as unknown | unknown[])) {
     if (!entry) continue;
     if (typeof entry === "string") {
@@ -80,7 +80,7 @@ function mediaUrlOf(v: unknown, base: string): string | null {
   return null;
 }
 
-function imageOf(it: FeedItem, rawHtml: string, link: string): string | null {
+export function imageOf(it: FeedItem, rawHtml: string, link: string): string | null {
   return (
     mediaUrlOf(it["media:thumbnail"], link) ||
     mediaUrlOf(it["media:content"], link) ||
@@ -90,7 +90,7 @@ function imageOf(it: FeedItem, rawHtml: string, link: string): string | null {
   );
 }
 
-function linkOf(v: unknown): string {
+export function linkOf(v: unknown): string {
   if (typeof v === "string") return v;
   if (Array.isArray(v)) {
     const alternates = v.filter(
@@ -110,9 +110,9 @@ function linkOf(v: unknown): string {
   return "";
 }
 
-type FeedItem = Record<string, unknown>;
+export type FeedItem = Record<string, unknown>;
 
-function parseFeed(xml: string): { title: string; items: FeedItem[] } {
+export function parseFeed(xml: string): { title: string; items: FeedItem[] } {
   const doc = parser.parse(xml) as Record<string, unknown>;
   const rss = doc.rss as { channel?: { title?: unknown; item?: FeedItem | FeedItem[] } } | undefined;
   if (rss?.channel) {

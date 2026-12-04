@@ -37,6 +37,7 @@ import {
   MoreHorizontal,
   LogOut,
   Flag,
+  ScanSearch,
 } from "lucide-react";
 import { CompactRow, ItemCard, ItemDetailDrawer, QuickBlockModal } from "./components/ItemView.tsx";
 import { AdminGate } from "./components/AdminGate.tsx";
@@ -77,6 +78,9 @@ const AiPanel = lazy(async () => ({ default: (await import("./components/AiPanel
 const OpsPanel = lazy(async () => ({ default: (await import("./components/OpsPanel.tsx")).OpsPanel }));
 const SiteAdminPanel = lazy(async () => ({ default: (await import("./components/SiteAdminPanel.tsx")).SiteAdminPanel }));
 const UserPushPanel = lazy(async () => ({ default: (await import("./components/UserPushPanel.tsx")).UserPushPanel }));
+const RadarPage = lazy(async () => ({ default: (await import("./radar/RadarPage.tsx")).RadarPage }));
+/** 公开区（导航上半部分）的页面；其余是个人空间与站点管理 */
+const PRIMARY_TABS = new Set<Tab>(["radar", "feed", "hot", "digest", "search"]);
 import type {
   BlockPreset,
   BlockRule,
@@ -532,6 +536,8 @@ export function App() {
   const rulesBase = bootData ? configurationBase(workspaceScope, isPublicSite, Boolean(me), adminReady) : null;
   const pushBase = rulesBase ? rulesBase + "/push" : null;
   const canConfigure = Boolean(rulesBase);
+  // 信息雷达与订阅/推送共用作用域：站级走 /api/radar，个人走 /api/me/radar
+  const radarBase = rulesBase ? rulesBase + "/radar" : null;
   const configScopeKey = identityScope + ":" + effectiveScope;
   const subs = useApi<{ subscriptions: Subscription[] }>(rulesBase ? rulesBase + "/subscriptions" : null, configScopeKey);
   const sources = useApi<{ sources: Source[] }>("/api/sources", identityScope);
@@ -769,6 +775,7 @@ export function App() {
 
   // 公开区显示「资源流 / 今日热点 / 每日精选」，其余 Tab 只有进管理区后才出现
   const tabs: { key: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
+    ...(adminReady || me ? [{ key: "radar" as Tab, label: t("信息雷达"), icon: ScanSearch }] : []),
     { key: "feed", label: t("资源流"), icon: Activity },
     { key: "hot", label: t("今日热点"), icon: Flame },
     { key: "digest", label: t("每日精选"), icon: Radar },
@@ -785,6 +792,8 @@ export function App() {
       badge: entry.key === "rules" ? blockRules.data?.rules.length : entry.key === "push" ? push.data?.stats.queued : undefined,
     })) : [{ key: "admin" as const, label: t("管理区"), icon: Lock }]),
   ];
+  const primaryTabs = tabs.filter((entry) => PRIMARY_TABS.has(entry.key));
+  const restTabs = tabs.filter((entry) => !PRIMARY_TABS.has(entry.key));
   const navigationGroup = (key: Tab) => key === "me" || ((key === "rules" || key === "push") && effectiveScope === "personal") ? t("个人空间") : t("站点管理");
 
   const handleTab = (key: Tab, feedPatch: Partial<FeedState> = {}) => {
@@ -1038,7 +1047,7 @@ export function App() {
         {/* 导航：手机横向可滚 + 右侧账号，桌面纵列无边框 */}
         <div className="-mx-3.5 mt-2.5 flex items-center gap-1.5 px-3.5 pb-0.5 lg:mx-0 lg:mt-0 lg:block lg:px-0 lg:pb-0">
           <nav ref={mobileNavRef} aria-label={t("页面导航")} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:block lg:flex-none lg:space-y-0.5 lg:overflow-visible">
-          {tabs.slice(0, 4).map((t) => (
+          {primaryTabs.map((t) => (
             <button
               key={t.key}
               type="button"
@@ -1070,8 +1079,8 @@ export function App() {
             </button>
           ))}
           <div className="mx-1 h-4 w-px shrink-0 self-center bg-ink-200 lg:hidden" />
-          {tabs.slice(4).map((t, index) => {
-            const previous = tabs[index + 3];
+          {restTabs.map((t, index) => {
+            const previous = restTabs[index - 1];
             const group = navigationGroup(t.key);
             return <Fragment key={t.key}>
               {(index === 0 || !previous || group !== navigationGroup(previous.key)) && <div className="hidden px-2.5 pt-3 pb-1 text-[12px] font-medium text-ink-500 lg:block">{group}</div>}
@@ -1163,6 +1172,12 @@ export function App() {
         {/* 主内容区 */}
         <main className={tab === "feed" ? "workspace-content min-w-0 flex-1" : "workspace-content min-w-0 flex-1 px-3.5 py-3.5 sm:px-6 sm:py-5"}>
           {/* 懒加载的面板首次进入时给一个轻量占位，避免整页闪白 */}
+          {tab === "radar" && radarBase && isPublicSite && me && <WorkspaceScopeBar
+            scope={effectiveScope}
+            subject="radar"
+            canSwitch
+            siteAllowed={adminReady} onChange={changeWorkspace} onOpenProfile={() => handleTab("me")}
+          />}
           {(ADMIN_TABS.has(tab) || tab === "admin") && <WorkspaceScopeBar
             scope={tab === "rules" || tab === "push" ? effectiveScope : "site"}
             subject={tab === "rules" ? "rules" : tab === "push" ? "push" : "admin"}
@@ -1602,6 +1617,19 @@ export function App() {
           )}
 
 
+          {tab === "radar" && radarBase && <RadarPage key={radarBase} base={radarBase} notify={notify} />}
+          {tab === "radar" && !radarBase && bootData && (isPublicSite && !me ? (
+            <div className="space-y-3 py-10">
+              <h2 className="text-[17px] font-semibold text-ink-950">{t("登录后使用信息雷达")}</h2>
+              <p className="text-[13px] text-ink-500">{t("登录后可以创建自己的监控任务：设定关键词、信息源、搜索频率和推送方式。")}</p>
+              {bootData.loginEnabled && <button type="button" className="rounded-md bg-solid px-4 py-2 text-[13px] text-on-solid" onClick={() => { setAuthHash(null); setAuthOpen(true); }}>{t("登录")}</button>}
+              <button type="button" className="scope-link ml-3" onClick={() => handleTab("feed")}>{t("回到资源流")}</button>
+            </div>
+          ) : (
+            <AdminGate protectedMode={protectedMode} authChecked={authChecked} entryAllowed={adminEntryAllowed} onAuthChange={setAdminAuthed}>
+              <p className="text-[13px] text-ink-500">{t("信息雷达的站级监控任务需要管理员身份。")}</p>
+            </AdminGate>
+          ))}
           {tab === "search" && (
             <SearchPage
               key={`${searchSeed.q}|${searchSeed.sources.join(",")}`}

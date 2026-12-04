@@ -29,6 +29,7 @@
     "fast-xml-parser": "^4.5.3",
     "hono": "^4.9.10",
     "lucide-react": "^0.545.0",
+    "node-html-parser": "^9.0.10",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "tsx": "^4.20.5",

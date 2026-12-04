@@ -28,6 +28,8 @@ export type SourceSeed = {
   /** 采集间隔（秒）。越小越及时；送码类源建议 60-120 秒 */
   intervalSec?: number;
   config?: Record<string, unknown>;
+  /** 处理管线：freebie = 资源雷达原有分类（白嫖/好价/新闻/资讯）；generic = 通用管线，只归一化与去重 */
+  profile?: "freebie" | "generic";
 };
 
 export type CollectContext = {

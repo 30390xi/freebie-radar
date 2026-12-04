@@ -23,6 +23,7 @@ import { getBuildInfo } from "./updater.ts";
 import { registerSecurity } from "./security.ts";
 import { reconcileFixedSourceCategories } from "./source-settings.ts";
 import { refreshTitleAliasMap } from "./enrich/alias.ts";
+import { initRadar, startRadarWorkers } from "./radar/index.ts";
 
 migrate();
 ensureSources();
@@ -35,6 +36,8 @@ run(
   "UPDATE runs SET status = 'failed', finished_at = ?, error = COALESCE(error, '进程重启中断') WHERE status = 'running'",
   new Date().toISOString(),
 );
+// 信息雷达：接上命中回调并把全文索引追平（首次升级会在后台分批索引存量内容）
+initRadar();
 const app = new Hono();
 registerSecurity(app);
 // JSON 接口动辄几十 KB，先压缩再发；/api/items?limit=100 从 75KB 降到 ~15KB
@@ -105,6 +108,8 @@ if (config.enableScheduler) {
   setTimeout(() => { void warmClusterCache(); }, 2_000);
   // 推送：攒批队列按 batchIntervalMin 定时合并发送（静默时段自动跳过）
   startPushScheduler();
+  // 信息雷达：主动搜索调度、AI 相关性判定、命中通知
+  startRadarWorkers();
   // 云端提示词：配了 PROMPT_URL / PROMPT_EXTRA_URL 才启动
   startPromptSync();
   // 个人 Bot 攒批：各用户按自己的周期出队，与全局攒批互不干扰

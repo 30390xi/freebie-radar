@@ -749,7 +749,7 @@ async function sendDailyDigest(user: ActiveUser): Promise<number> {
     `SELECT id, source_id, title, summary, url, category, kind, score, codes, price, is_free, obtain,
             expires_at, published_at, ai, canonical_id
        FROM items
-      WHERE status = 'active' AND COALESCE(published_at, first_seen_at) >= ?
+      WHERE status = 'active' AND source_id NOT LIKE 'search-%' AND COALESCE(published_at, first_seen_at) >= ?
       ORDER BY score DESC LIMIT 120`,
     since,
   );
@@ -941,7 +941,7 @@ export function previewUserPush(userId: number, limit = 6): {
   }>(
     `SELECT id, source_id, title, summary, url, category, kind, score, codes, price, is_free, obtain,
             expires_at, published_at, ai, canonical_id
-       FROM items WHERE status = 'active' AND NOT EXISTS (
+       FROM items WHERE status = 'active' AND source_id NOT LIKE 'search-%' AND NOT EXISTS (
          SELECT 1 FROM user_push_deliveries d WHERE d.user_id = ? AND d.item_id = items.id AND d.status = 'sent'
        ) ORDER BY COALESCE(published_at, first_seen_at) DESC LIMIT 180`,
     userId,

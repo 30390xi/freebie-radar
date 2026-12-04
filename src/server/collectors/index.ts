@@ -12,6 +12,12 @@ import { dispatchUserPush, dispatchUserPushByIds, hasEnabledUserPush } from "../
 
 // AI 后台补审通过后：先走全局推送，再按每个用户的个人规则派发一次
 setPostReviewHandler(async (sourceId, ids) => {
+  // AI 改了分类/形态之后，按新口径补一次监控匹配（只会新增命中）
+  try {
+    rematchItems(ids);
+  } catch (err) {
+    console.error("[radar] 补审后重新匹配失败:", err instanceof Error ? err.message : err);
+  }
   const n = await pushReviewedByIds(sourceId, ids);
   await dispatchUserPushByIds(sourceId, ids).catch((err) => {
     console.error("[user-push] 补审派发失败:", err instanceof Error ? err.message : err);
@@ -41,12 +47,15 @@ import type { Collector, RawItem, SourceSeed } from "./types.ts";
 import { getSourceHints, applyManualClassification } from "../source-settings.ts";
 import { categoryForSource } from "../../shared/source-classification.ts";
 import { isSharedResource } from "../enrich/evidence.ts";
+import { getSourceProfile, isSearchSource, persistGeneric, type SourceProfile } from "../radar/ingest.ts";
+import { matchFreshItems, rematchItems } from "../radar/matcher.ts";
+import { htmlCollector, jsonCollector } from "../radar/collectors.ts";
 export { getSourceHints } from "../source-settings.ts";
 
 export const COLLECTORS: Collector[] = [
   mockCollector, linuxdoCollector, v2exCollector, githubCollector, rssCollector, telegramCollector,
   gamerpowerCollector, epicCollector, gogCollector, steamCollector, cheapsharkCollector, bskyCollector, openrouterCollector, cctvCollector, cookieIngestCollector,
-  ngaCollector, biliCollector, weiboCollector,
+  ngaCollector, biliCollector, weiboCollector, htmlCollector, jsonCollector,
 ];
 const BY_KIND = new Map(COLLECTORS.map((c) => [c.kind, c]));
 
@@ -385,10 +394,19 @@ export function ingestItems(sourceId: string, items: RawItem[]): { inserted: num
   const runRow = run("INSERT INTO runs (source_id, started_at, status) VALUES (?, ?, 'running')", sourceId, startedAt);
   const runId = Number(runRow.lastInsertRowid);
   try {
-    const saved = persist(sourceId, items, null);
-    // 个人 Bot 推送与全局 Bot 解耦：全局没配 TELEGRAM_BOT_TOKEN 时也要跑推送链路
-    if (saved.fresh.length && (shouldReview() || pushEnabled || hasEnabledUserPush())) {
-      void dispatchFresh(sourceId, saved.fresh).catch(() => {});
+    let saved: { inserted: number; skipped: number };
+    if (getSourceProfile(sourceId) === "generic") {
+      const generic = persistGeneric(sourceId, items);
+      matchRadar(generic.freshIds);
+      saved = generic;
+    } else {
+      const classic = persist(sourceId, items, null);
+      matchRadar([...classic.fresh.map((f) => f.id), ...classic.promoted]);
+      // 个人 Bot 推送与全局 Bot 解耦：全局没配 TELEGRAM_BOT_TOKEN 时也要跑推送链路
+      if (classic.fresh.length && (shouldReview() || pushEnabled || hasEnabledUserPush())) {
+        void dispatchFresh(sourceId, classic.fresh).catch(() => {});
+      }
+      saved = classic;
     }
     const durationMs = Date.now() - t0;
     run(
@@ -431,14 +449,15 @@ type SourceRow = {
   enabled: number;
   config: string;
   cursor: string | null;
+  profile?: string | null;
 };
 
 export function ensureSources(seeds: SourceSeed[] = SEEDS): void {
   const now = new Date().toISOString();
   for (const s of seeds) {
     run(
-      `INSERT INTO sources (id, name, kind, enabled, config, interval_sec, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sources (id, name, kind, enabled, config, interval_sec, created_at, profile)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind`,
       s.id,
       s.name,
@@ -447,6 +466,7 @@ export function ensureSources(seeds: SourceSeed[] = SEEDS): void {
       JSON.stringify(s.config ?? {}),
       s.intervalSec ?? 10800,
       now,
+      s.profile ?? "freebie",
     );
   }
   // 老库平滑升级：仅当历史源仍是旧版默认 config 时刷新过滤规则，绝不覆盖用户手动修改的配置与启停开关
@@ -563,9 +583,10 @@ function persist(
   sourceId: string,
   items: RawItem[],
   aiMap?: Map<number, AiVerdict> | null,
-): { inserted: number; skipped: number; fresh: FreshItem[] } {
+): { inserted: number; skipped: number; fresh: FreshItem[]; promoted: number[] } {
   let inserted = 0;
   const fresh: FreshItem[] = [];
+  const promoted: number[] = [];
   let skipped = 0;
   const now = new Date().toISOString();
   const staleCutoffMs = Date.now() - Math.max(getRetention().keptDays, 7) * 86_400_000;
@@ -828,6 +849,12 @@ canonicalId: null,
         });
       } catch (err) {
         if (/UNIQUE/i.test(String(err))) {
+          // 同一链接先被某个监控任务的主动搜索收录：转正到这个公开源，让公开流、推送和其他人的监控都能看到
+          const prior = get<{ id: number; source_id: string }>("SELECT id, source_id FROM items WHERE url_key = ?", e.urlKey);
+          if (prior && isSearchSource(prior.source_id) && !isSearchSource(sourceId)) {
+            run("UPDATE items SET source_id = ?, external_id = ?, last_seen_at = ? WHERE id = ?", sourceId, e.externalId, now, prior.id);
+            promoted.push(prior.id);
+          }
           skipped += 1;
         } else {
           throw err;
@@ -836,7 +863,17 @@ canonicalId: null,
     }
   });
 
-  return { inserted, skipped, fresh };
+  return { inserted, skipped, fresh, promoted };
+}
+
+/** 新入库条目交给信息雷达匹配；雷达出错不影响采集本身。 */
+function matchRadar(ids: number[]): void {
+  if (!ids.length) return;
+  try {
+    matchFreshItems(ids);
+  } catch (err) {
+    console.error("[radar] 实时匹配失败:", err instanceof Error ? err.message : err);
+  }
 }
 
 export async function runSource(
@@ -848,8 +885,10 @@ export async function runSource(
   const source = get<SourceRow>("SELECT * FROM sources WHERE id = ?", sourceId);
   if (!source) throw new Error(`unknown source: ${sourceId}`);
 
+  if (source.kind === "search") throw new Error("主动搜索源由监控任务驱动，请到「信息雷达」里运行对应的监控任务");
   const collector = BY_KIND.get(source.kind);
   if (!collector) throw new Error(`no collector registered for kind: ${source.kind}`);
+  const profile: SourceProfile = source.profile === "generic" ? "generic" : "freebie";
 
   const http =
     options.http ??
@@ -882,11 +921,20 @@ export async function runSource(
       log: (m) => log(`[${sourceId}] ${m}`),
     });
     fetched = result.items.length;
-    const saved = persist(sourceId, result.items, null);
-    inserted = saved.inserted;
-    skipped = saved.skipped;
-    if (saved.fresh.length) {
-      await dispatchFresh(sourceId, saved.fresh, log);
+    if (profile === "generic") {
+      // 通用管线：不跑白嫖分类、白嫖 AI 审核与白嫖推送，只入库并交给信息雷达
+      const saved = persistGeneric(sourceId, result.items);
+      inserted = saved.inserted;
+      skipped = saved.skipped;
+      matchRadar(saved.freshIds);
+    } else {
+      const saved = persist(sourceId, result.items, null);
+      inserted = saved.inserted;
+      skipped = saved.skipped;
+      matchRadar([...saved.fresh.map((f) => f.id), ...saved.promoted]);
+      if (saved.fresh.length) {
+        await dispatchFresh(sourceId, saved.fresh, log);
+      }
     }
     if (result.cursor !== undefined) cursor = result.cursor;
     if (result.degraded) {
@@ -913,11 +961,12 @@ export async function runSource(
     runId,
   );
   run(
-    "UPDATE sources SET cursor = ?, last_run_at = ?, last_status = ?, last_error = ? WHERE id = ?",
+    "UPDATE sources SET cursor = ?, last_run_at = ?, last_status = ?, last_error = ?, fail_streak = CASE WHEN ? = 'failed' THEN fail_streak + 1 ELSE 0 END WHERE id = ?",
     cursor,
     startedAt,
     status,
     error,
+    status,
     sourceId,
   );
 
@@ -936,7 +985,7 @@ export async function runAll(
   ensureSources();
   // kind="ingest" 仅在服务端托管了对应站点 Cookie 且配置了执行器时才参与定时调度，否则留给本机回传
   const rows = all<{ id: string; kind: string }>("SELECT id, kind FROM sources WHERE enabled = 1 ORDER BY id")
-    .filter((r) => BY_KIND.has(r.kind) && (r.kind !== "ingest" || hasCookieConfiguredForSource(r.id)))
+    .filter((r) => r.kind !== "search" && BY_KIND.has(r.kind) && (r.kind !== "ingest" || hasCookieConfiguredForSource(r.id)))
     .map((r) => r.id);
   const filter = config.enabledSources;
   const targets = filter.length ? rows.filter((id) => filter.includes(id)) : rows;
@@ -965,6 +1014,7 @@ export function addCustomRssSource(input: {
   kindHint?: string;
   categoryHint?: string;
   fixedCategory?: string;
+  profile?: SourceProfile;
 }): string {
   const cleanUrl = input.url.trim();
   const slug = (input.id || input.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
@@ -977,14 +1027,15 @@ export function addCustomRssSource(input: {
   if (input.categoryHint?.trim()) cfg.categoryHint = input.categoryHint.trim();
   if (input.fixedCategory?.trim()) cfg.fixedCategory = input.fixedCategory.trim();
   run(
-    `INSERT INTO sources (id, name, kind, enabled, config, interval_sec, created_at)
-     VALUES (?, ?, 'rss', 1, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET name = excluded.name, config = excluded.config, interval_sec = excluded.interval_sec, enabled = 1`,
+    `INSERT INTO sources (id, name, kind, enabled, config, interval_sec, created_at, profile)
+     VALUES (?, ?, 'rss', 1, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, config = excluded.config, interval_sec = excluded.interval_sec, enabled = 1, profile = excluded.profile`,
     id,
     input.name.trim(),
     JSON.stringify(cfg),
     input.intervalSec ?? 1800,
     new Date().toISOString(),
+    input.profile ?? "freebie",
   );
   return id;
 }
@@ -992,6 +1043,9 @@ export function addCustomRssSource(input: {
 export function deleteCustomSource(id: string): { ok: true } | { ok: false; error: string } {
   if (BUILTIN_SOURCE_IDS.has(id)) {
     return { ok: false, error: "内置预设源不可删除，如需停用请直接关闭开关" };
+  }
+  if (isSearchSource(id)) {
+    return { ok: false, error: "主动搜索源由监控任务自动维护，删除对应的主动搜索配置即可" };
   }
   const existing = get<{ id: string }>("SELECT id FROM sources WHERE id = ?", id);
   if (!existing) return { ok: false, error: "数据源不存在" };
