@@ -689,7 +689,24 @@ function persist(
    */
   const touchedRows: { id: number; source_id: string; title: string; summary: string | null }[] = [];
   const now = new Date().toISOString();
-  const staleCutoffMs = Date.now() - Math.max(getRetention().keptDays, 7) * 86_400_000;
+  /**
+   * 插入线：published_at 比它老的直接丢（drops.stale），入库也活不过下一次清理。
+   *
+   * 取 max(min(itemDays, keptDays), 7)，与 retention.ts 的两条清理计划对齐——
+   * 非 ai_keep 的按 itemDays 删、ai_keep=1 的按 keptDays 删，一条条目实际能活多久取决于它
+   * 落在哪一侧，两侧的下界就是 min。旧写法只看 keptDays：默认 60/180 时插入线比删除线宽
+   * 120 天，落在这段里的条目每轮都被「清理删掉 → 采集重建」，first_seen_at 反复重置、
+   * AI 分类重复消耗，这就是 churn 的来源。
+   *
+   * 地板 7 天是硬的：itemDays/keptDays 都可配到 1 天，插入线跟着缩到 1 天的话，高频轮询
+   * （V2EX 120s）里同一批帖子会反复进出，且窗口窄到覆盖不了一次抓取周期。min 之后仍取
+   * max(…, 7)，保证任何配置下都有 7 天窗口。
+   *
+   * 配置只读一次再用：这是同一次判定里的一个下界，读两遍的话，两次读之间若有人 PATCH
+   * 保留策略，会拿到「itemDays 新值 + keptDays 旧值」这种现实中不存在的组合。
+   */
+  const retention = getRetention();
+  const staleCutoffMs = Date.now() - Math.max(Math.min(retention.itemDays, retention.keptDays), 7) * 86_400_000;
   const srcHints = getSourceHints(sourceId);
   tx(() => {
     for (let index = 0; index < items.length; index += 1) {

@@ -22,10 +22,11 @@ type RawItem = import("../src/server/collectors/types.ts").RawItem;
 before(() => {
   migrate();
   // 把「插入线」拉满 10 年，让断言与真实时钟脱钩。
-  // 插入线是 max(getRetention().keptDays, 7) 天（collectors/index.ts 的 staleCutoffMs），
-  // fixture 是 2026-12-11 抓的真实响应（最老一条 2026-11-02）；用默认 keptDays=180 的话
-  // 2027-05-01 起这批帖子会集体变 stale，本文件的回放断言会「到点自爆」。
-  saveRetention({ keptDays: 3650 });
+  // 插入线是 max(min(itemDays, keptDays), 7) 天（collectors/index.ts 的 staleCutoffMs），
+  // 两个 knob 都得抬：只抬 keptDays 的话默认 itemDays=60 会把插入线压在 60 天。
+  // fixture 是 2026-12-11 抓的真实响应（最老一条 2026-11-02），60 天窗口到 2027-01-01 就会
+  // 把这批帖子判成 stale，本文件的回放断言会「到点自爆」。
+  saveRetention({ itemDays: 3650, keptDays: 3650 });
   ensureSources();
 });
 
@@ -129,9 +130,9 @@ test("v2ex 映射：published_at 取帖子 created（秒级），不是抓取时
 });
 
 test("drops.stale：published_at 早于保留线的条目直接丢，不写库", async () => {
-  // 早于插入线 30 天：插入线本身由 getRetention().keptDays 决定（本文件 before() 拉到 3650），
+  // 早于插入线 30 天：插入线 = max(min(itemDays, keptDays), 7)（本文件 before() 已拉到 3650），
   // 所以按当前值推导，不写死「400 天前」——否则 before() 一改这条又红。
-  const cutoffDays = Math.max(getRetention().keptDays, 7) + 30;
+  const cutoffDays = Math.max(Math.min(getRetention().itemDays, getRetention().keptDays), 7) + 30;
   const old = new Date(Date.now() - cutoffDays * 86_400_000).toISOString();
   const before = all<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE title = '保留线以外的旧帖'")[0]!.n;
   const res = ingestItems("v2ex-deals", [

@@ -486,16 +486,37 @@ SELECT source_id, hash, updated_at FROM source_seed_versions WHERE source_id = '
 
 ### 3. 真正把条目删掉的是保留策略，不是采集
 
-生产库的 `settings.retention = {"itemDays":1,"keptDays":5,…}`（`src/server/retention.ts` 的两条计划：非福利按 `itemDays`、`ai_keep=1` 的按 `keptDays`，物理删除）。把线上真实的 30 条 V2EX 条目灌进隔离库、按这组参数跑一次 `runCleanup()`，结果正好落到线上的 3/6/1：
+生产库现在的 `settings.retention = {"itemDays":7,"keptDays":30,…}`（2026-12-11 由运维在生产 PATCH，改前为 1/5）。`src/server/retention.ts` 的两条计划：非福利按 `itemDays` 删、`ai_keep=1` 的按 `keptDays` 删，物理删除。
+
+#### 现行配置（7/30）的生产实测
+
+配置写入后运维在生产跑了一次 `POST /api/retention/preview`（只统计不删，配置写入后**没有手动触发 `run`**）：待删条数 **989 → 1**（过期福利 516→0、过期非福利 473→1），容器 `RestartCount=0`。三个 V2EX 源的 `items` 随采集回升：v2ex-free 1→5、v2ex-deals 6→10、v2ex-cloud 3→11。
+
+这里要分清两件事：**989→1 的直接原因是删除线放宽**（1/5 天 → 7/30 天，原先几乎每条都算过期），**插入线收窄（下面那条公式）负责的是不再往「已过删除线、仍在插入线内」的那一段塞新行**。两个数一升一降，正好对上。
+
+#### 改前（1/5）的 3/6/1 复现记录（不是现状）
+
+**以下数字是在改前参数 `itemDays=1 / keptDays=5` 下复现的**，用来解释当时线上为什么是 3/6/1；生产已于 2026-12-11 改为 7/30。当时把线上真实的 30 条 V2EX 条目灌进隔离库、按 1/5 跑一次 `runCleanup()`，结果正好落到线上的 3/6/1：
 
 ```
 清理前： cloud=10 deals=10 free=10
-清理后： cloud=3  deals=6  free=1      ← 与 /api/sources 的 items 完全一致
+清理后： cloud=3  deals=6  free=1      ← 与当时 /api/sources 的 items 完全一致
 ```
 
-紧接着再采一轮：窗口里仍在 7 天插入线以内的帖被重建（`inserted`），更老的记 `stale` —— 于是库稳定在 3/6/1，永远不会再涨。也就是说 **`items=1` 的真实含义是「这个节点最近 5 天只产出过 1 条」**，而不是「采集器坏了」。
+紧接着再采一轮：窗口里仍在 7 天插入线以内的帖被重建（`inserted`），更老的记 `stale` —— 于是在 1/5 下库稳定在 3/6/1，永远不会再涨。也就是说 **在 1/5 这套参数下**，`items=1` 的真实含义是「这个节点最近 `keptDays=5` 天只产出过 1 条」，而不是「采集器坏了」；换成 7/30 后两条删除线分别是 7 天（非福利）和 30 天（`ai_keep=1`），口径跟着变，别再拿 5 天去读现在的 `items`。
 
-还有一个缝：插入线的判据是 `max(keptDays, 7)` 天，而清理按 `keptDays` 天 —— 生产上 `keptDays=5` 时存在 5~7 天的重叠带，这 2 天里的条目会被「删掉→重建→再删掉」循环一遍（`first_seen_at` 因此会被重置）。默认配置（60/180）没有这个缝；要不要收口属于保留策略的取舍，见 PR 说明。
+插入线的判据是 `max(min(itemDays, keptDays), 7)` 天（`src/server/collectors/index.ts` 的 `staleCutoffMs`）。在 `min(itemDays, keptDays) ≥ 7` 的前提下，它与上面两条清理计划对齐（条件与反例见下）：非福利按 `itemDays` 删、`ai_keep=1` 的按 `keptDays` 删，一条条目活多久取决于它落在哪一侧，所以取两侧的下界。旧写法只看 `keptDays`：7/30 下插入线是 30 天、删除线只有 7 天，落在这 23 天里的条目每轮都被「清理删掉 → 采集重建」，`first_seen_at` 反复重置、AI 分类重复消耗；默认 60/180 时这条缝宽 120 天。
+
+对齐是条件式，不是「两边严格相等」（插入线与清理读的是同一列 `COALESCE(published_at, first_seen_at)`）：
+
+- **`min(itemDays, keptDays) ≥ 7`**：插入线 = `min(itemDays, keptDays)`。本例 7/30（`itemDays ≤ keptDays`）下它正好等于非 `ai_keep` 的删除线 `itemDays`=7 —— 入库的条目活得过下一次清理，对齐成立。
+- **`min(itemDays, keptDays) < 7`**：地板接管，插入线 = 7 > `itemDays`，`[itemDays, 7)` 这一段仍会 churn —— 生产改前的 1/5 就是这样：3 天前的条目采集插进来、清理按 1 天删掉、下一轮采集又插回来。
+
+也别读成「两条删除线一样长」：`ai_keep=1` 的条目本来就按 `keptDays` 活，能进 7~30 天那一段 —— **这是保留语义，不是 bug**。插入线只保证「入库的条目至少活得到下一次清理」，不要求两条删除线等宽。
+
+`tests/ingest-stale-line.test.ts` 用行为反推插入线天数（不照抄表达式）来断言这两条关系：7/30 下 `插入线 ≥ itemDays`，1/5 下 `插入线 > itemDays`；1/5 的 churn 是用例里显式记录的现状（不是期望行为，断言照常通过）。
+
+代价要写清楚：**历史回填窗口随之变窄，且不可逆**。7/30 下插入线从 30 天收到 7 天，现在被判 `stale` 的老条目不会入库；之后再调大 `itemDays`，**丢的只是超出上游窗口的那部分** —— RSS/HTML 源里仍在窗口内的条目会随下一轮采集自己回来，而 V2EX 只有最新 10 条窗口，滚出去的丢了就是丢了。
 
 ## linuxdo 的 `published_at` 可信吗（2026-12-11 实测）
 
