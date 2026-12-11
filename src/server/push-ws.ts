@@ -33,7 +33,12 @@ export type PushItemPayload = {
 export type PushWsMessage =
   | { type: "hello"; userId: number }
   | { type: "ping" }
-  | { type: "item"; item: PushItemPayload; at: string };
+  | { type: "item"; item: PushItemPayload; at: string }
+  /**
+   * 纯提示条（不是条目，点不开）。目前只有「测试消息」用它：
+   * 旧版本 App 的 message switch 没有 default 分支，收到未知 type 会静默忽略，不会崩。
+   */
+  | { type: "notice"; text: string; at: string };
 
 type SocketLike = {
   send: (data: string) => void;
@@ -327,6 +332,22 @@ export function toPushItemPayload(item: PushItemLike): PushItemPayload {
 /* ------------------------------------------------------------------ *
  * 投递成功后的广播入口（内部吞掉所有异常：广播不能把推送标记成失败）
  * ------------------------------------------------------------------ */
+
+/**
+ * 给某个用户的在线连接推一条提示条帧，返回成功送达的连接数。
+ *
+ * 与 item 帧分开：提示条没有 item 载荷，客户端点不开也不该进列表。
+ * 调用方（`POST /api/me/push/test`）用返回值判断「通道通不通」，
+ * 0 表示当前没有连接可投 —— 路由层据此回 ok:false，不在这里抛错。
+ */
+export function broadcastNoticeToUser(userId: number, text: string, at = new Date()): number {
+  try {
+    return broadcastToUser(userId, { type: "notice", text, at: at.toISOString() });
+  } catch (err) {
+    console.warn("[push-ws] App 提示帧广播失败:", err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
 
 /** 个人推送投递成功 → 该用户所有在线连接。 */
 export function broadcastPersonalPush(userId: number, item: PushItemPayload): number {

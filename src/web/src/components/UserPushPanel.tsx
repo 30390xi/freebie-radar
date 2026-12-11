@@ -168,8 +168,10 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
 
   if (loading) return <div className="panel p-6 text-[13px] text-ink-500">{t("加载个人推送配置中…")}</div>;
   if (!payload || !cfg) return <div role="alert" className="panel p-6 text-[13px] text-alert">{loadError ?? t("无法读取个人推送配置")} <button type="button" onClick={() => void load()} className="ml-2 underline">{t("重试")}</button></div>;
+  // app 通道没有凭据：投递目标是 App 长连接，所以永远「就绪」
+  const viaApp = cfg.settings.deliverVia === "app";
   const viaWebhook = cfg.settings.deliverVia === "webhook";
-  const ready = viaWebhook ? Boolean(cfg.settings.webhookUrl) : cfg.hasToken && Boolean(cfg.chatId);
+  const ready = viaApp ? true : viaWebhook ? Boolean(cfg.settings.webhookUrl) : cfg.hasToken && Boolean(cfg.chatId);
   const credentialsDirty = viaWebhook
     ? webhookInput.trim() !== str(cfg.settings.webhookUrl, "") || secretInput !== str(cfg.settings.webhookSecret, "")
     : Boolean(tokenInput.trim()) || chatInput.trim() !== cfg.chatId;
@@ -184,7 +186,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 px-4 py-3">
         <div>
           <div className="flex items-center gap-2 text-[14px] font-semibold text-ink-950">
-            <Bot size={15} className="text-accent" /> {viaWebhook ? "Webhook" : "Telegram"} {t("渠道")}
+            <Bot size={15} className="text-accent" /> {viaApp ? t("App 通知") : viaWebhook ? "Webhook" : "Telegram"} {t("渠道")}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -245,17 +247,19 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
       <div className="settings-layout grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <section ref={credentialsRef} className="panel space-y-4 p-5">
           <div className="settings-section-title">
-            <KeyRound size={14} className="text-accent" /> {viaWebhook ? t("Webhook 凭据") : t("Bot 凭据")}
+            <KeyRound size={14} className="text-accent" /> {viaApp ? t("推送通道") : viaWebhook ? t("Webhook 凭据") : t("Bot 凭据")}
             <span className="ml-auto rounded-full bg-canvas-subtle px-2 py-0.5 text-[11px] font-medium text-ink-600">
-              {cfg.settings.deliverVia === "webhook" ? "Webhook" : "Telegram"}
+              {viaApp ? t("App 通知（无外部通道）") : cfg.settings.deliverVia === "webhook" ? "Webhook" : "Telegram"}
             </span>
           </div>
           <div className="flex gap-1.5">
-            {(["telegram", "webhook"] as const).map((v) => (
+            {(["telegram", "webhook", "app"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
                 onClick={async () => {
+                  if (v === cfg.settings.deliverVia) return;
+                  if (viaApp && !window.confirm(t("切走会关闭 App 通道，App 将恢复只收全站推送。继续吗？"))) return;
                   if (credentialsDirty && !window.confirm(t("切换渠道会放弃当前未保存的凭据更改，继续吗？"))) return;
                   if (await save({ deliverVia: v, enabled: false })) {
                     setTokenInput(""); setChatInput(cfg.chatId);
@@ -271,7 +275,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                     : "border-ink-200 bg-surface text-ink-700 hover:bg-ink-100")
                 }
               >
-                {v === "telegram" ? "Telegram Bot" : "Webhook"}
+                {v === "telegram" ? "Telegram Bot" : v === "webhook" ? "Webhook" : t("App 通知")}
               </button>
             ))}
           </div>
@@ -307,7 +311,12 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
               }} className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid">{t("保存 Webhook")}</button>
             </>
           ) : null}
-          {!viaWebhook && <>
+          {viaApp && (
+            <p className="rounded-lg border border-ink-200 bg-canvas-subtle px-3 py-2 text-[12px] text-ink-600">
+              {t("App 通道不需要 Bot Token 或 Webhook：推送直达 App 长连接，由 App 端管理；App 关着期间的条目不会补发。")}
+            </p>
+          )}
+          {!viaWebhook && !viaApp && <>
           <label className="block">
             <span className="text-[12px] font-medium text-ink-700">Bot Token</span>
             <input
@@ -435,9 +444,19 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                 setBusy("test");
                 try {
                   const res = await fetch("/api/me/push/test", { method: "POST" });
-                  const data = (await res.json().catch(() => ({}))) as { error?: string };
-                  notify(res.ok ? t("测试消息已发出") : (data.error ?? t("发送失败")));
-                  if (res.ok) setTested(true);
+                  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; channel?: string; delivered?: number };
+                  if (data.channel === "app") {
+                    // app 通道的「测试」是真投一帧 notice：0 条连接时服务端回 ok:false，这里不谎报成功
+                    if (data.ok && (data.delivered ?? 0) > 0) {
+                      setTested(true);
+                      notify(t("测试提示已推送到 {n} 台设备", { n: data.delivered ?? 0 }));
+                    } else {
+                      notify(data.error ?? t("App 当前没有在线连接，请先打开 App"));
+                    }
+                  } else {
+                    notify(res.ok ? t("测试消息已发出") : (data.error ?? t("发送失败")));
+                    if (res.ok) setTested(true);
+                  }
                   void loadLogs();
                 } catch {
                   notify(t("网络异常，无法确认发送结果，请查看推送记录"));

@@ -1,10 +1,10 @@
 import { config, pushEnabled } from "./config.ts";
 import { all, get, run, tx } from "./db.ts";
-import { matchesEntryNoise, shouldReview } from "./enrich/ai.ts";
+import { aiReady, matchesEntryNoise } from "./enrich/ai.ts";
 import { mergeKey, TitleDeduper, type DedupeEntry } from "./enrich/index.ts";
 import { hasValueSignal, URGENT } from "./enrich/noise.ts";
 import { filterPushDuplicatesWithAi, type DedupCandidate } from "./enrich/ai-dedup.ts";
-import { getAiSettings } from "./enrich/ai-settings.ts";
+import { getAiSettings, type AiSettings } from "./enrich/ai-settings.ts";
 import { KIND_LABEL, type ContentKind } from "./enrich/kind.ts";
 import { OBTAIN_LABEL } from "./enrich/obtain.ts";
 import { isBlocked, loadActiveBlockRules } from "./enrich/blocklist.ts";
@@ -76,8 +76,11 @@ export type PushSettings = {
   quietEnabled: boolean;
   /** 静默时段 "23:30-08:00" */
   quietHours: string;
-  /** 投递渠道：telegram 用个人 Bot，webhook 用自定义 HTTP 端点（QQ 桥 / Bark / 飞书 / Slack 都能接） */
-  deliverVia: "telegram" | "webhook";
+  /**
+   * 投递渠道：telegram 用个人 Bot，webhook 用自定义 HTTP 端点（QQ 桥 / Bark / 飞书 / Slack 都能接），
+   * app = 不外发，只走推送引擎（频控 / 去重 / 静默 / AI 判定），投递成功后广播给该用户的 App 长连接。
+   */
+  deliverVia: "telegram" | "webhook" | "app";
   /** webhook 地址，POST JSON；留空则不投递 */
   webhookUrl: string;
   /** 可选：随请求带 X-Radar-Secret 头，方便接收端校验来源 */
@@ -234,11 +237,19 @@ function normalizeSourceIds(v: unknown): string[] {
   return [...new Set(v.filter((x): x is string => typeof x === "string").map((s) => s.trim().slice(0, 100)).filter(Boolean))].slice(0, 200);
 }
 
-export function normalizeSettings(raw: Partial<PushSettings>, base: PushSettings = DEFAULT_SETTINGS): PushSettings {
-  const instantScore = numOr(raw.instantScore, base.instantScore, 0, 100);
-  const rawBatchScore = numOr(raw.batchScore, base.batchScore, 0, 100);
-  const batchScore = Math.min(rawBatchScore, instantScore);
+/** 允许被「强制取自 base」的键：只有 copyFromGlobal 会用到，其余字段仍按 `"x" in raw` 的既有规则。 */
+export type ForcedSettingsKey = "kinds" | "obtainModes" | "categories" | "instantScore" | "batchScore";
 
+export function normalizeSettings(
+  raw: Partial<PushSettings>,
+  base: PushSettings = DEFAULT_SETTINGS,
+  forceKeys: readonly ForcedSettingsKey[] = [],
+): PushSettings {
+  const forced = new Set<ForcedSettingsKey>(forceKeys);
+  // forced 的键整份取自 base：客户端带全量 settings 时也不会把「采纳全站规则」覆盖掉
+  const instantScore = forced.has("instantScore") ? base.instantScore : numOr(raw.instantScore, base.instantScore, 0, 100);
+  const rawBatchScore = forced.has("batchScore") ? base.batchScore : numOr(raw.batchScore, base.batchScore, 0, 100);
+  const batchScore = Math.min(rawBatchScore, instantScore);
   let aiFallbackMode: AiFallbackMode = base.aiFallbackMode;
   if (raw.aiFallbackMode === "strict" || raw.aiFallbackMode === "rule_fallback" || raw.aiFallbackMode === "ignore_ai") {
     aiFallbackMode = raw.aiFallbackMode;
@@ -264,7 +275,7 @@ export function normalizeSettings(raw: Partial<PushSettings>, base: PushSettings
     maxPerBatch: numOr(raw.maxPerBatch, base.maxPerBatch, 1, 20),
     quietEnabled: typeof raw.quietEnabled === "boolean" ? raw.quietEnabled : base.quietEnabled,
   quietHours: typeof raw.quietHours === "string" ? raw.quietHours : base.quietHours,
-  deliverVia: raw.deliverVia === "webhook" || raw.deliverVia === "telegram" ? raw.deliverVia : base.deliverVia,
+  deliverVia: raw.deliverVia === "webhook" || raw.deliverVia === "telegram" || raw.deliverVia === "app" ? raw.deliverVia : base.deliverVia,
   webhookUrl: typeof raw.webhookUrl === "string" ? raw.webhookUrl.trim().slice(0, 500) : base.webhookUrl,
   webhookSecret: typeof raw.webhookSecret === "string" ? raw.webhookSecret.trim().slice(0, 200) : base.webhookSecret,
     quietAction: raw.quietAction === "drop" || raw.quietAction === "batch" ? raw.quietAction : base.quietAction,
@@ -281,10 +292,10 @@ export function normalizeSettings(raw: Partial<PushSettings>, base: PushSettings
     customHeader: typeof raw.customHeader === "string" ? raw.customHeader.trim().slice(0, 60) : base.customHeader,
     dedupeByTitle: typeof raw.dedupeByTitle === "boolean" ? raw.dedupeByTitle : base.dedupeByTitle,
     maxPrice: "maxPrice" in raw ? normalizeMaxPrice(raw.maxPrice) : base.maxPrice,
-    obtainModes: "obtainModes" in raw ? normalizeObtain(raw.obtainModes) : base.obtainModes,
-    kinds: "kinds" in raw ? normalizeKinds(raw.kinds) : base.kinds,
+    obtainModes: forced.has("obtainModes") ? base.obtainModes : "obtainModes" in raw ? normalizeObtain(raw.obtainModes) : base.obtainModes,
+    kinds: forced.has("kinds") ? base.kinds : "kinds" in raw ? normalizeKinds(raw.kinds) : base.kinds,
     routes: "routes" in raw ? normalizeRoutes(raw.routes) : base.routes,
-    categories: "categories" in raw ? normalizeCategories(raw.categories) : base.categories,
+    categories: forced.has("categories") ? base.categories : "categories" in raw ? normalizeCategories(raw.categories) : base.categories,
     prioritizeSubscribed: typeof raw.prioritizeSubscribed === "boolean" ? raw.prioritizeSubscribed : base.prioritizeSubscribed,
     applyToDigest: typeof raw.applyToDigest === "boolean" ? raw.applyToDigest : base.applyToDigest,
   };
@@ -361,6 +372,8 @@ export function priceAllowed(
 export function aiAllowed(
   item: { title: string; score: number; codes: string[]; aiKeep?: boolean | null; kind?: string | null },
   onlyAiKeepOrSettings: boolean | PushSettings,
+  /** 事件级 AI 设置快照：事件里逐条调用时由调用方读一次传进来，省掉每条候选一次读库 */
+  aiSettings: AiSettings = getAiSettings(),
 ): boolean {
   const mode: AiFallbackMode =
     typeof onlyAiKeepOrSettings === "boolean"
@@ -373,7 +386,9 @@ export function aiAllowed(
   if (item.aiKeep === false || item.kind === "noise") return false;
   if (item.aiKeep === true) return true;
   // 还没有 AI 结论（aiKeep === null | undefined）
-  if (!shouldReview()) return true;
+  // shouldReview() === aiReady()，只是这里判定的是调用方传进来的设置快照：
+  // 一次事件 N 条候选只读一次库，而不是每条候选各读一次
+  if (!aiReady(aiSettings)) return true;
   if (mode === "strict") return false;
   return item.codes.length > 0 || (item.score >= 70 && hasValueSignal(item.title, item.kind));
 }
@@ -450,11 +465,12 @@ export function checkPushFilter(
     publishedAt?: string | null;
   },
   s: PushSettings,
+  aiSettings: AiSettings = getAiSettings(),
 ): FilterRejectReason | null {
   if (!freshEnoughForPush(item.publishedAt, s.maxAgeHours)) return "stale";
   if (!sourceAllowed(item.sourceId, s)) return "source";
   if (!langAllowed(item, s)) return "lang";
-  if (!aiAllowed(item, s)) return "ai";
+  if (!aiAllowed(item, s, aiSettings)) return "ai";
 
   const hasEnabledRoutes = s.routes?.some((r) => r.enabled);
   if (hasEnabledRoutes) {
@@ -485,8 +501,9 @@ export function passesPushFilters(
     publishedAt?: string | null;
   },
   s: PushSettings,
+  aiSettings: AiSettings = getAiSettings(),
 ): boolean {
-  return checkPushFilter(item, s) === null;
+  return checkPushFilter(item, s, aiSettings) === null;
 }
 
 function matchSubscriptions(item: { title: string; summary?: string | null }, keywords: string[]): string[] {
@@ -634,8 +651,14 @@ export function isQuietNow(s = getPushSettings(), at = new Date()): boolean {
 
 export type Decision = { push: boolean; reason: string; urgent: boolean; route?: PushRoute | null };
 
-export function decide(item: FreshItem, s: PushSettings, subHits: string[], route: PushRoute | null = null): Decision {
-  if (matchesEntryNoise(item.title)) return { push: false, reason: "", urgent: false, route };
+export function decide(
+  item: FreshItem,
+  s: PushSettings,
+  subHits: string[],
+  route: PushRoute | null = null,
+  aiSettings: AiSettings = getAiSettings(),
+): Decision {
+  if (matchesEntryNoise(item.title, aiSettings)) return { push: false, reason: "", urgent: false, route };
   if (s.aiFallbackMode !== "ignore_ai" && (item.aiKeep === false || item.kind === "noise")) {
     return { push: false, reason: "", urgent: false, route };
   }
@@ -655,8 +678,8 @@ export function decide(item: FreshItem, s: PushSettings, subHits: string[], rout
   return { push: false, reason: "", urgent: false, route };
 }
 
-export function canEnterBatch(item: FreshItem, s: PushSettings, d: Decision): boolean {
-  if (matchesEntryNoise(item.title)) return false;
+export function canEnterBatch(item: FreshItem, s: PushSettings, d: Decision, aiSettings: AiSettings = getAiSettings()): boolean {
+  if (matchesEntryNoise(item.title, aiSettings)) return false;
   if (s.aiFallbackMode !== "ignore_ai" && (item.aiKeep === false || item.kind === "noise")) return false;
   // 已通过 AI 验真或命中白嫖/特价/开源任一频道价值信号即可进攒批，不再被纯中文 DEAL_HINT 卡死
   const hasSignal = item.aiKeep === true || hasValueSignal(item.title, item.kind);
@@ -1142,10 +1165,12 @@ export async function pushInstant(sourceId: string, fresh: FreshItem[]): Promise
   if (!fresh.length) return 0;
 
   const rules = loadActiveBlockRules();
+  // 事件级快照：下面 N 条候选共用这一份 AI 设置，不再每条候选读一次库
+  const aiSettings = getAiSettings();
   const subKeywords = all<{ keyword: string }>("SELECT keyword FROM subscriptions").map((r) => r.keyword);
   const candidates = fresh.filter((it) => {
     if (isBlocked({ ...it, sourceId }, rules)) return false;
-    return passesPushFilters({ ...it, sourceId }, s);
+    return passesPushFilters({ ...it, sourceId }, s, aiSettings);
   });
   const deduper = s.dedupeByTitle ? new TitleDeduper(candidates, recentPushedSeeds(true)) : null;
 
@@ -1158,7 +1183,7 @@ export async function pushInstant(sourceId: string, fresh: FreshItem[]): Promise
     if (deduper?.isDuplicate(it)) continue;
     const subHits = matchSubscriptions(it, subKeywords);
     const route = hasRoutes ? matchPushRoute(it, s.routes) : null;
-    const d = decide(it, s, subHits, route);
+    const d = decide(it, s, subHits, route, aiSettings);
 
     if (d.push && !quiet) {
       instant.push({ it, reason: d.reason, subHits, route });
@@ -1166,7 +1191,7 @@ export async function pushInstant(sourceId: string, fresh: FreshItem[]): Promise
       continue;
     }
     if (quiet && s.quietAction === "drop") continue;
-    if (canEnterBatch(it, s, d)) {
+    if (canEnterBatch(it, s, d, aiSettings)) {
       batched.push({
         id: it.id,
         sourceId,
@@ -1383,6 +1408,8 @@ status: string;
   );
   const rowMap = new Map(dbRows.map((r) => [r.id, r]));
   const rules = loadActiveBlockRules();
+  // 事件级快照：整批复用，避免每条待发条目各读一次 AI 设置
+  const aiSettings = getAiSettings();
   const subKeywords = all<{ keyword: string }>("SELECT keyword FROM subscriptions").map((r) => r.keyword);
   const hasRoutes = s.routes?.some((r) => r.enabled);
 
@@ -1417,11 +1444,11 @@ status: string;
       summary: r.summary,
       canonicalId: r.canonical_id,
     };
-    if (!passesPushFilters({ ...fresh, sourceId: r.source_id }, s)) continue;
+    if (!passesPushFilters({ ...fresh, sourceId: r.source_id }, s, aiSettings)) continue;
     const subHits = matchSubscriptions(fresh, subKeywords);
     const route = hasRoutes ? matchPushRoute(fresh, s.routes) : null;
-    const d = decide(fresh, s, subHits, route);
-    if (!canEnterBatch(fresh, s, d)) continue;
+    const d = decide(fresh, s, subHits, route, aiSettings);
+    if (!canEnterBatch(fresh, s, d, aiSettings)) continue;
     refreshed.push({ id: r.id, sourceId: r.source_id, item: fresh, subHits, route, reason: q.reason });
   }
 
@@ -1656,6 +1683,8 @@ export function previewPush(limit = 6): {
 } {
   const s = getPushSettings();
   const rules = loadActiveBlockRules();
+  // 事件级快照：试算预览扫的是一整批条目，AI 设置只读一次
+  const aiSettings = getAiSettings();
   const subKeywords = all<{ keyword: string }>("SELECT keyword FROM subscriptions").map((r) => r.keyword);
   const lookbackHours = s.maxAgeHours > 0 ? Math.min(s.maxAgeHours, 168) : 168;
   const rows = all<{
@@ -1753,7 +1782,7 @@ published_at: string | null;
       summary: r.summary,
       canonicalId: r.canonical_id,
     };
-    const reject = checkPushFilter({ ...fresh, sourceId: r.source_id }, s);
+    const reject = checkPushFilter({ ...fresh, sourceId: r.source_id }, s, aiSettings);
     if (reject) {
       rejectedBy[reject] = (rejectedBy[reject] ?? 0) + 1;
       continue;
@@ -1762,8 +1791,8 @@ published_at: string | null;
     matched += 1;
     const subHits = matchSubscriptions(fresh, subKeywords);
     const route = hasRoutes ? matchPushRoute(fresh, s.routes) : null;
-    const d = decide(fresh, s, subHits, route);
-    const batchable = canEnterBatch(fresh, s, d);
+    const d = decide(fresh, s, subHits, route, aiSettings);
+    const batchable = canEnterBatch(fresh, s, d, aiSettings);
     if (d.push) instantTotal += 1;
     else if (batchable) batchTotal += 1;
     else {
