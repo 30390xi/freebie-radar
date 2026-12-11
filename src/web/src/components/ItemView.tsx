@@ -19,6 +19,7 @@ import { KIND_LABEL, OBTAIN_HINT, OBTAIN_LABEL, categoryLabelForKind, expiresLab
 import type { Item } from "../types.ts";
 import { ItemClassificationEditor, type ClassificationPatch } from "./ItemClassificationEditor.tsx";
 import { t } from "../lib/i18n.ts";
+import { CategoryGlyph } from "./CategoryGlyph.tsx";
 import { useNow } from "../lib/clock.ts";
 
 /** 相对时间：订阅共享时钟，只有这一小块每 30 秒重渲染。 */
@@ -216,6 +217,8 @@ export function CompactRow({
     >
       {/* 未读圆点 + 纯数字评分 */}
       <div className="flex shrink-0 items-center gap-2 pt-0.5 sm:pt-0">
+        {/* 固定符号槽：行高由标题/元信息决定，24px 的符号不会把它撑高 */}
+        <CategoryGlyph category={item.category} kind={item.kind} />
         <span
           className={
             "h-[7px] w-[7px] rounded-full " +
@@ -427,8 +430,12 @@ export function ItemCard({
   const matched = Array.isArray(item.matched) ? item.matched : [];
   const aiRejected = item.ai?.keep === false;
   const [imgBroken, setImgBroken] = useState(false);
+  // 图片「还没到第一帧」与「图挂了」要分开：前者只是在符号上盖了一层，后者干脆不再渲染 <img>。
+  // 与 App 侧 item_thumb.dart 的 frameBuilder / errorBuilder 同一口径。
+  const [imgReady, setImgReady] = useState(false);
   useEffect(() => {
     setImgBroken(false);
+    setImgReady(false);
   }, [item.image_url]);
   const hasImage = Boolean(item.image_url && !imgBroken);
 
@@ -440,16 +447,26 @@ export function ItemCard({
         (item.read ? "opacity-65 hover:opacity-100" : "")
       }
     >
-      {hasImage && (
-        <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-ink-100 bg-ink-100">
+      {/* 媒体位固定存在：图片没到第一帧 / 无图 / 图挂了，底下铺的都是同一块类别符号。
+          之前无图整块不渲染（卡片高度跟着「有没有封面」跳），图挂了则剩一块空心灰。
+          符号垫在 <img> 下面：慢图先看到符号，图到了再盖上去 —— 与 App 侧 item_thumb.dart 同口径。 */}
+      <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-ink-100 bg-ink-100">
+        <CategoryGlyph category={item.category} kind={item.kind} className="absolute inset-0 h-full w-full rounded-none" iconSize={34} />
+        {hasImage && (
           <img
             src={item.image_url!}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
+            onLoad={() => setImgReady(true)}
             onError={() => setImgBroken(true)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className={
+              "relative h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-[1.03] " +
+              (imgReady ? "opacity-100" : "opacity-0")
+            }
           />
+        )}
+        {hasImage && (
           <span
             className={
               "absolute top-2.5 right-2.5 rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums backdrop-blur-sm " +
@@ -458,8 +475,8 @@ export function ItemCard({
           >
             {Math.round(item.score)}
           </span>
-        </div>
-      )}
+        )}
+      </div>
 
       <div className="flex flex-1 flex-col p-3.5 sm:p-4">
         <div className="mb-1.5 flex items-start justify-between gap-2">

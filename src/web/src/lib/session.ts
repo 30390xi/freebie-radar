@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "./i18n.ts";
+import { filterLocalGuestState, guestBlocksText } from "./guestFilter.ts";
 
 export type SessionUser = {
   id: number;
@@ -163,11 +164,9 @@ export function guestRemoveBlock(pattern: string): GuestState {
   return s;
 }
 
-/** 访客本地屏蔽词是否命中（关键词，大小写不敏感） */
+/** 访客本地屏蔽词是否命中（关键词，大小写不敏感）；口径在 lib/guestFilter.ts，App 与测试共用一份 */
 export function guestBlocks(title: string, summary: string | null, patterns: string[]): boolean {
-  if (!patterns.length) return false;
-  const hay = (title + " " + (summary ?? "")).toLowerCase();
-  return patterns.some((p) => hay.includes(p.toLowerCase()));
+  return guestBlocksText(title, summary, patterns);
 }
 
 export function guestCounts(s: GuestState): { hidden: number; starred: number; read: number; blocked: number } {
@@ -193,11 +192,12 @@ export async function importGuestToAccount(s: GuestState): Promise<{ ok: boolean
 export function selectGuestItems<T extends { id: number; title: string; summary: string | null; starred: boolean; read: boolean }>(
   items: T[], state: GuestState, preset: string, unreadOnly = false,
 ): T[] {
-  return items.map((item) => ({ ...item, starred: state.starred.includes(item.id), read: state.read.includes(item.id), ...(state.hidden.includes(item.id) ? { status: "ignored" } : {}) }))
-    .filter((item) => {
-      if (preset === "hidden") return state.hidden.includes(item.id);
-      if (state.hidden.includes(item.id) || guestBlocks(item.title, item.summary, state.blocked)) return false;
-      if (preset === "starred" && !item.starred) return false;
-      return !unreadOnly || !item.read;
-    });
+  // 本地状态覆盖（收藏/已读/已关闭）——服务端对游客没有这份状态，只能在这里叠。
+  const decorated = items.map((item) => ({ ...item, starred: state.starred.includes(item.id), read: state.read.includes(item.id), ...(state.hidden.includes(item.id) ? { status: "ignored" } : {}) }));
+  // 「已关闭」视图走服务端的 ?ids= 查询，服务端已经只返回能解析的条目：再叠一层本地过滤
+  // 会把刚点开的那条又踢出去，也会让计数与列表的口径再次分叉（见 lib/guestFilter.ts）。
+  const kept = preset === "hidden"
+    ? decorated.filter((item) => state.hidden.includes(item.id))
+    : filterLocalGuestState(decorated, state);
+  return kept.filter((item) => (preset !== "starred" || item.starred) && (!unreadOnly || !item.read));
 }

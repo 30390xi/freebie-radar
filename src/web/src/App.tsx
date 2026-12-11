@@ -60,9 +60,11 @@ import {
   importGuestToAccount,
   selectGuestItems,
   readGuest,
+  writeGuest,
   useBootstrap,
   type GuestState,
 } from "./lib/session.ts";
+import { closedCount, guestIdsParam, guestVisibleTotal, staleHiddenIds } from "./lib/guestFilter.ts";
 import { AuthModal } from "./components/AuthModal.tsx";
 import { shouldShowLoginWall } from "./lib/loginWall.ts";
 import { WelcomeModal } from "./components/WelcomeModal.tsx";
@@ -798,14 +800,27 @@ export function App() {
   const identityScope = `${me?.id ?? "guest"}:${adminReady}`;
   // 频道配置没回来之前不取数：未知/过期的 preset 交给服务端会退化成全站流，见 feedStateReady。
     const stats = useApi<Stats>(feedReady && !wallMode ? (statsQuery ? `/api/stats?${statsQuery}` : "/api/stats") : null, identityScope);
+  // 游客态「已关闭 / 已收藏」两个固定视图由服务端按 ids 返回：ids 的截断口径收在 lib/guestFilter.ts，
+  // 与下面「已关闭 N」那次探针请求共用同一批 id，否则计数和列表用的不是同一批数据。
   const guestIds = guestMode && (preset === "starred" || preset === "hidden")
-    ? `&ids=${(preset === "starred" ? guest.starred : guest.hidden).slice(0, 100).join(",") || "0"}` : "";
+    ? `&ids=${guestIdsParam(preset === "starred" ? guest.starred : guest.hidden)}` : "";
   // 用请求口径（降级时是固定视图）而不是 state 里的频道 preset
   // 用请求口径（降级时是固定视图）而不是 state 里的频道 preset；query 是 memo 化的，
   // 不能在这里重新 buildFeedQuery —— 那会让 since 每次渲染都变、请求串持续触发重发（S5）。
   // 两边合并：上游的登录墙门禁（feedReady && !wallMode）+ 本分支的可用性判定（canPersonalize）。
   // canPersonalize 在公开站等价于 Boolean(me)，自建站恒为真 —— 否则自建站永远不发 personal=1。
   const items = useApi<{ total: number; items: Item[] }>(feedItemsUrl(feedReady && !wallMode, query, guestIds + personalizeQueryFlag(sort, personalSort, canPersonalize)), identityScope);
+  // 「已关闭 N」与列表同源：游客态单独问一次 hidden 视图的 total —— 服务端只数 status='active'、
+  // 未删除、且通过游客可见性过滤的行，而 localStorage 里的 id 是历史累积（含已下线 / 已删除的）。
+  // 正在看「已关闭」时直接用列表那次请求（同一个 URL），不重复发。
+  const closedProbe = useApi<{ total: number; items: Item[] }>(
+    guestMode && guest.hidden.length > 0 && preset !== "hidden"
+      ? `/api/items?preset=hidden&limit=1&ids=${guestIdsParam(guest.hidden)}`
+      : null,
+    identityScope,
+  );
+  const closedResolved = preset === "hidden" ? items.data : closedProbe.data;
+  const closedTotal = closedCount({ localIds: guest.hidden, resolvedTotal: closedResolved?.total ?? null });
   // A workspace is explicit; administrator authentication never replaces personal settings.
   const effectiveScope = configurationScope(workspaceScope, isPublicSite, Boolean(me));
   const rulesBase = bootData ? configurationBase(workspaceScope, isPublicSite, Boolean(me), adminReady) : null;
@@ -927,6 +942,10 @@ export function App() {
       if (guestMode) {
         guestPatch(id, body as { starred?: boolean; read?: boolean; status?: string });
         syncGuest();
+        // 关闭只在 localStorage 里生效：列表行会立刻消失，但如果没有一句话，
+        // 用户只会看到「点完像没反应」（冒烟验收第 1 条）。恢复同理，给一条反向提示。
+        if (body.status === "ignored") notify(t("已关闭，可在「已关闭」里找回"));
+        else if (body.status === "active") notify(t("已恢复到列表"));
         if (detail && detail.id === id) {
           const next = readGuest();
           setDetail({
@@ -981,7 +1000,7 @@ export function App() {
       if (guestMode) {
         guestAddBlock(pattern);
         syncGuest();
-        notify(t("已在本机屏蔽「{pattern}」", { pattern }));
+        notify(t("已屏蔽，命中这条的条目不再显示"));
         items.reload();
         return;
       }
@@ -1085,7 +1104,30 @@ export function App() {
   }, [items, stats, notify, guestMode, me, syncGuest, guest, preset, unreadOnly, adminGateActive, personalStateReady]);
 
 // 访客本地隐藏 / 收藏 / 已读与本地屏蔽词在客户端生效；登录用户由服务端按 user_item_states 过滤
-  const visible = guestMode ? selectGuestItems(items.data?.items ?? [], guest, preset, unreadOnly) : items.data?.items ?? [];
+  const loadedItems = items.data?.items ?? [];
+  const visible = guestMode ? selectGuestItems(loadedItems, guest, preset, unreadOnly) : loadedItems;
+  /**
+   * 「共 N 条」在游客态必须和过滤后的行数同源：服务端的 total 里还包含本机已隐藏 / 被屏蔽词
+   * 命中的条目（它不知道这台浏览器的选择），原样显示就会「行没了、数字没动」（冒烟第 1 条）。
+   */
+  const feedTotal = guestMode
+    ? guestVisibleTotal({ total: items.data?.total ?? 0, loaded: loadedItems.length, visible: visible.length })
+    : items.data?.total ?? 0;
+  /** 「清理失效记录」只清掉 guest.hidden 里服务端解析不出来的 id，收藏 / 已读一概不动。 */
+  const pruneClosed = useCallback(() => {
+    // 只按「已关闭」列表那次请求判失效：它按 ?ids= 问了本地前 GUEST_IDS_MAX 条，
+    // 返回的 items 就是这批的解析结果。侧栏那个 limit=1 的探针只有 0–1 条，
+    // 拿它当解析结果会让没问过的记录全被判成失效 —— 直接不做。
+    if (preset !== "hidden" || !closedResolved) return;
+    // staleHiddenIds 内部先 slice(0, GUEST_IDS_MAX) 再判：第 101 条起没被问过，不能算失效。
+    const stale = staleHiddenIds({ local: guest.hidden, resolved: (closedResolved.items ?? []).map((item) => item.id) });
+    if (!stale.length) return;
+    const next = readGuest();
+    next.hidden = next.hidden.filter((id) => !stale.includes(id));
+    writeGuest(next);
+    syncGuest();
+    notify(t("已清理 {n} 条失效记录", { n: stale.length }));
+  }, [closedResolved, guest.hidden, notify, preset, syncGuest]);
   const currentIndex = detail ? visible.findIndex((i) => i.id === detail.id) : -1;
 
   const enabledSources = (sources.data?.sources ?? []).filter((s) => s.enabled || showAllSources);
@@ -1303,7 +1345,7 @@ export function App() {
 
         {isPublicSite && (guest.hidden.length > 0 || guest.starred.length > 0 || guest.read.length > 0 || guest.blocked.length > 0) && (
           <div className="mt-2 rounded-md border border-ink-200 bg-surface-hover px-2.5 py-1.5 text-[11px] leading-relaxed text-ink-600">
-            {t("本机偏好：收藏 {starred} · 已读 {read} · 已关闭 {hidden}", { starred: guest.starred.length, read: guest.read.length, hidden: guest.hidden.length })}
+            {t("本机偏好：收藏 {starred} · 已读 {read} · 已关闭 {hidden}", { starred: guest.starred.length, read: guest.read.length, hidden: closedTotal })}
             {bootData?.loginEnabled && (
               <button
                 type="button"
@@ -1612,7 +1654,7 @@ export function App() {
               <div data-tour="toolbar"><FeedToolbar
                 policyLabels={policyLabels}
                 loading={!feedReady || items.loading}
-                total={items.data?.total ?? 0}
+                total={feedTotal}
                 view={viewMode}
                 onView={updateViewMode}
                 showSummary={showRowSummary}
@@ -1966,14 +2008,19 @@ export function App() {
               {feedReady && !items.loading && !items.error && !visible.length && (
                 <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
                   <Radar size={28} className="text-ink-300" />
-                  <div className="text-[17px] font-medium text-ink-900">{preset === "hidden" ? t("还没有已关闭的内容") : preset === "starred" ? t("还没有符合条件的收藏") : t("当前条件下暂无内容")}</div>
+                  <div className="text-[17px] font-medium text-ink-900">{preset === "hidden" && guestMode && guest.hidden.length > 0 ? t("本机记录里没有能显示的条目") : preset === "hidden" ? t("还没有已关闭的内容") : preset === "starred" ? t("还没有符合条件的收藏") : t("当前条件下暂无内容")}</div>
                   <p className="max-w-md text-[13px] leading-relaxed text-ink-500">
-                    {preset === "hidden" ? t("列表里点“不想看”的内容会来到这里，需要时可恢复。") : preset === "starred" ? t("点资源旁的星标即可收藏；已收藏但未显示时，可先清除筛选。") : t("「{channel}」暂时没有匹配结果，可以清除条件或浏览全部收录。", { channel: presets.find((p) => p.key === preset)?.label ?? t("当前频道") })}
+                    {preset === "hidden" && guestMode && guest.hidden.length > 0
+                      ? t("本机记录 {n} 条，但没有能显示的条目（可能已下线或对你隐藏）", { n: guest.hidden.length })
+                      : preset === "hidden" ? t("列表里点“不想看”的内容会来到这里，需要时可恢复。") : preset === "starred" ? t("点资源旁的星标即可收藏；已收藏但未显示时，可先清除筛选。") : t("「{channel}」暂时没有匹配结果，可以清除条件或浏览全部收录。", { channel: presets.find((p) => p.key === preset)?.label ?? t("当前频道") })}
                   </p>
                   {/* 合规说明：当前频道里有对游客隐藏的分类（默认 pan/course），不再硬编码 preset==="pan" */}
                   {guestMode && guestHidden.length > 0 && categoriesForPreset(preset, channels).some((cat) => guestHidden.includes(cat)) && <p className="max-w-md text-[12px] leading-relaxed text-ink-500">{t("网盘与网课条目的可见范围由站点访问策略决定；第三方分享请核对来源与版权。")}</p>}
                   <div className="flex gap-2">
                     {activeFilterCount > 0 && <button type="button" onClick={resetFilters} className="rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100">{t("清除当前条件")}</button>}
+                    {preset === "hidden" && guestMode && guest.hidden.length > 0 && closedResolved && (
+                      <button type="button" onClick={pruneClosed} className="rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100">{t("清理失效记录")}</button>
+                    )}
                     <button type="button" onClick={() => { resetFilters(); setPreset("all"); }} className="rounded-md bg-solid px-4 py-2 text-[12px] font-medium text-on-solid hover:bg-solid-hover">{t("浏览全部收录")}</button>
                   </div>
                 </div>

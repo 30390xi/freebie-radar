@@ -158,6 +158,23 @@ html[data-theme="dark"] {
   box-shadow: var(--shadow-drawer);
 }
 
+/*
+ * 类别符号槽（无图 / 图挂了时的占位）：淡底 + 单色线性图标。
+ * 底色直接取 ink 体系（浅色 #f1f3f6 / 深色 ink-100），图标浅色用 ink-400，
+ * 深色翻成 ink-500 —— 深色下 ink-400 偏暗，一块 24px 的符号就快看不清了。
+ * 只有单色，没有阴影与渐变：这是「缺图」的兜底，不是第三种图片样式。
+ */
+.category-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-ink-100);
+  color: var(--color-ink-400);
+}
+html[data-theme="dark"] .category-glyph {
+  color: var(--color-ink-500);
+}
+
 /* Dense reading surfaces, calm configuration surfaces — not one density for every task. */
 .workspace-rail { scrollbar-gutter: stable; }
 .workspace-rail nav button { min-height: 36px; }
