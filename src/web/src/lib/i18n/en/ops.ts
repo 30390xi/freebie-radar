@@ -210,5 +210,7 @@ export const EN_OPS: Record<string, string> = {
   "将清理：": "To be removed: ",
   "{n} 条": "{n} items",
   "没有需要清理的条目": "Nothing to clean up",
+  "保留策略已保存": "Retention policy saved",
+  "清理完成": "Cleanup finished",
   "请替换为你的 INGEST_TOKEN": "Replace with your INGEST_TOKEN",
 };

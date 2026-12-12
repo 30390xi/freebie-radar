@@ -30,7 +30,7 @@ import { EN_MISC } from "./i18n/en/misc.ts";
 export type Lang = "zh" | "en";
 
 export const LANGS: { key: Lang; label: string; short: string }[] = [
-  { key: "zh", label: "简体中文", short: "中" },
+  { key: "zh", label: "简体中文", short: "中" }, // i18n-ignore 语言名按原样显示（自动名不翻译）
   { key: "en", label: "English", short: "EN" },
 ];
 

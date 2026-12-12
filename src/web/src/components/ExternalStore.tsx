@@ -15,13 +15,13 @@ type CatalogEntry = {
 };
 
 const CATEGORY_LABEL: Record<string, string> = {
-  resource: "资源",
-  game: "游戏",
-  book: "图书论文",
-  code: "代码模型",
-  news: "资讯",
-  media: "影音",
-  web: "网页",
+  resource: t("资源"),
+  game: t("游戏"),
+  book: t("图书论文"),
+  code: t("代码模型"),
+  news: t("资讯"),
+  media: t("影音"),
+  web: t("网页"),
 };
 
 /**

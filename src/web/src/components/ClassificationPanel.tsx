@@ -18,7 +18,7 @@ export function ClassificationPanel({ sources, onChanged }: { sources: Source[];
   const [auditAgeMs, setAuditAgeMs] = useState<number | null>(null);
   /** 后台审计进度：非 null 表示正在算（接口立刻返回，靠轮询看结果）。 */
   const [auditRunning, setAuditRunning] = useState<{ startedAt: string; scanned: number } | null>(null);
-  const [title, setTitle] = useState("全美航班停飞4小时，普通旅客当天实际遇到了什么");
+  const [title, setTitle] = useState("全美航班停飞4小时，普通旅客当天实际遇到了什么"); // i18n-ignore 数据：本地试跑用的示例标题，不是界面文案
   const [summary, setSummary] = useState("");
   const [sourceId, setSourceId] = useState("rss-smzdm");
   const [aiKind, setAiKind] = useState("news");

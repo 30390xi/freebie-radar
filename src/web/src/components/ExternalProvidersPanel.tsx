@@ -272,7 +272,7 @@ export function ExternalProvidersPanel() {
                 onChange={(e) => setShareText(e.target.value)}
                 spellCheck={false}
                 rows={5}
-                placeholder={'{\n  "id": "my-pan-search",\n  "label": "我的网盘搜索",\n  "url": "https://example.com/api?q={{query}}",\n  "listPath": "data.list",\n  "fieldMap": { "title": "name", "url": "link" }\n}'}
+                placeholder={'{\n  "id": "my-pan-search",\n  "label": "我的网盘搜索",\n  "url": "https://example.com/api?q={{query}}",\n  "listPath": "data.list",\n  "fieldMap": { "title": "name", "url": "link" }\n}'} /* i18n-ignore 数据：配置 JSON 示例，{{query}} 是占位符字面量 */
                 className="w-full resize-y rounded-md border border-ink-200 bg-surface px-2 py-1.5 font-mono text-[11px] leading-5 text-ink-950 outline-none focus:border-accent"
               />
             </label>
@@ -282,7 +282,7 @@ export function ExternalProvidersPanel() {
                 <input
                   value={shareUrl}
                   onChange={(e) => setShareUrl(e.target.value)}
-                  placeholder="https://raw.githubusercontent.com/<你>/<仓库>/main/sources.json"
+                  placeholder="https://raw.githubusercontent.com/<你>/<仓库>/main/sources.json" /* i18n-ignore 数据：示例地址模板 */
                   className="h-7 w-full rounded-md border border-ink-200 bg-surface px-2 font-mono text-[11px] text-ink-950 outline-none focus:border-accent"
                 />
               </label>

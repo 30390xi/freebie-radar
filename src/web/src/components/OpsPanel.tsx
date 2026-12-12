@@ -759,9 +759,9 @@ export function OpsPanel({
       const j = (await r.json()) as { settings: RetentionSettings; counts: typeof retCounts };
       setRetention(j.settings);
       setRetCounts(j.counts);
-      onNotify?.("保留策略已保存");
+      onNotify?.(t("保留策略已保存"));
     } else {
-      onNotify?.("保存失败");
+      onNotify?.(t("保存失败"));
     }
   };
 
@@ -778,7 +778,7 @@ export function OpsPanel({
         const j = (await r.json()) as { deleted: Record<string, number>; counts: typeof retCounts };
         setCleanPreview(j.deleted);
         setRetCounts(j.counts);
-        onNotify?.("清理完成");
+        onNotify?.(t("清理完成"));
       }
     } finally {
       setCleaning(false);

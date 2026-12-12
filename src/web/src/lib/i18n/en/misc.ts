@@ -41,6 +41,7 @@ export const EN_MISC: Record<string, string> = {
   "本地账号由站长创建，本站不开放自助注册。": "Local accounts are created by the site owner; self sign-up is closed.",
   "本地账号": "Local account",
   "账号与密码": "Account & password",
+  "密码": "Password",
   "已设置密码：之后可以用「账号 / 密码」登录，不依赖第三方授权。修改需要先验证当前密码。":
     "A password is set: you can sign in with username and password instead of a third-party provider. Changing it requires the current password.",
   "还没有设置密码。设置后你会多一种登录方式；OAuth 账号第一次设置不需要旧密码。":

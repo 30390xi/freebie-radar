@@ -323,6 +323,7 @@ src/
 - [`docs/ai.md`](docs/ai.md) — AI セマンティック審査の基準と誤判定の対策
 - [`docs/push.md`](docs/push.md) — マルチルートプッシュ通知の階層別振り分け、タイミング、重複排除、サイレント時間帯
 - [`docs/workspace-architecture.md`](docs/workspace-architecture.md) — 画面構成、URL 状態、リクエストスコープとコンポーネント責務
+- [`docs/android-assets.md`](docs/android-assets.md) — Android のランチャーアイコン各レイヤー、アダプティブアイコン、通知用スモールアイコンの規約
 - [`docs/ui-review.md`](docs/ui-review.md) — 操作フロー、視覚的階層とインタラクション連動の検証
 - [`CHANGELOG.md`](CHANGELOG.md) — バージョン変更履歴
 

@@ -5,16 +5,16 @@ import type { ExternalHit, ExternalStatus } from "../lib/useExternalSearch.ts";
 
 /** 上游自己标的门槛，直译过来但不背书 —— 卡片上照原样展示。 */
 export const TAG_TEXT: Record<string, string> = {
-  NoReq: "免登录",
-  Login: "需登录",
-  LoginPay: "需付费",
-  LoginRep: "需回复",
-  SuDrive: "自建盘",
-  NoSplDrive: "不限速盘",
-  SplDrive: "限速盘",
-  MixDrive: "混合盘",
-  BTmag: "BT/磁力",
-  magic: "需代理",
+  NoReq: t("免登录"),
+  Login: t("需登录"),
+  LoginPay: t("需付费"),
+  LoginRep: t("需回复"),
+  SuDrive: t("自建盘"),
+  NoSplDrive: t("不限速盘"),
+  SplDrive: t("限速盘"),
+  MixDrive: t("混合盘"),
+  BTmag: t("BT/磁力"),
+  magic: t("需代理"),
 };
 
 export function ExternalHitRow({ hit }: { hit: ExternalHit }) {

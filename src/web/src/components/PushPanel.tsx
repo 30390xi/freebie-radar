@@ -874,7 +874,7 @@ export function PushPanel({
                             kinds: ["deal", "freebie"],
                             categories: ["vps", "cloud", "domain"],
                             obtainModes: ["free", "conditional", "paid"],
-                            keywords: ["黑五", "vps", "kvm", "年付"],
+                            keywords: ["黑五", "vps", "kvm", "年付"], // i18n-ignore 数据：源配置里的匹配关键词，不是界面文案
                             maxPrice: null,
                             minScore: 55,
                             instant: true,

@@ -35,7 +35,9 @@ export const EN_ITEMVIEW: Record<string, string> = {
   /* ---------------- 详情抽屉 ---------------- */
   "资源详情": "Item details",
   "上一条 (↑)": "Previous (↑)",
+  "上一条": "Previous",
   "下一条 (↓)": "Next (↓)",
+  "下一条": "Next",
   "关闭 (Esc)": "Close (Esc)",
   "关闭": "Close",
   "正在加载完整正文…": "Loading the full text…",

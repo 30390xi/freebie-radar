@@ -203,7 +203,7 @@ export function CompactRow({
   const rawCategoryLabel = categoryLabelForKind(item.category, item.kind);
   const categoryLabel = t(rawCategoryLabel);
   // 「其它 / 其它资讯」是兜底分类，挂在每一行上只会制造噪音
-  const showCategory = rawCategoryLabel !== "其它" && rawCategoryLabel !== "其它资讯";
+  const showCategory = categoryLabel !== t("其它") && categoryLabel !== t("其它资讯");
 
   return (
     <div

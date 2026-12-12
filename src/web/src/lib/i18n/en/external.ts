@@ -46,6 +46,8 @@ export const EN_EXTERNAL: Record<string, string> = {
   "请先填 id": "Fill in an id first",
   "删除外部源「{name}」？它的缓存也会一起清掉。": "Delete external source \"{name}\"? Its cache is cleared too.",
   "启用 {name}": "Enable {name}",
+  "内置": "Built-in",
+  "自定义": "Custom",
   "配置 JSON": "Config JSON",
   "内置插件支持 baseUrl / perSite / timeoutMs / fallbacks。改完立刻生效，缓存 6 小时过期。":
     "Built-in plugins accept baseUrl / perSite / timeoutMs / fallbacks. Changes apply immediately; cached results expire after 6 hours.",

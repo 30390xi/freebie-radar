@@ -3,9 +3,9 @@ import { t } from "../lib/i18n.ts";
 
 export type FeedView = "compact" | "grid2" | "grid3";
 const VIEWS = [
-  { value: "compact" as const, text: "列表", label: "紧凑列表", icon: AlignJustify },
-  { value: "grid2" as const, text: "2列", label: "双列卡片", icon: LayoutGrid },
-  { value: "grid3" as const, text: "3列", label: "三列卡片", icon: LayoutGrid },
+  { value: "compact" as const, text: t("列表"), label: t("紧凑列表"), icon: AlignJustify },
+  { value: "grid2" as const, text: "2列", label: t("双列卡片"), icon: LayoutGrid },
+  { value: "grid3" as const, text: "3列", label: t("三列卡片"), icon: LayoutGrid },
 ];
 
 export function FeedViewSwitch({ value, onChange }: { value: FeedView; onChange: (value: FeedView) => void }) {
