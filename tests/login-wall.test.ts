@@ -136,7 +136,16 @@ test("登录墙开启时 /rss.xml：无 token 401、错 token 401、对 token 20
   const anon = await app.request("/rss.xml");
   assert.equal(anon.status, 401);
 
-  const wrong = await app.request("/rss.xml?token=" + encodeURIComponent(token.slice(0, -1) + "x"));
+  // 不能用「替换末位为 x」构造错 token：token 是 base64url（含 x），末位恰好是 x 时与原值相同 ——
+  // 1/64，已两次打红 main 并 skip 镜像发布。
+  // 也不能用「追加字符」：那会让长度必然不同，等长比较的实现即使有 bug 也能过，用例被削弱。
+  // 这里把末位映射到另一个字符：必然不等，且长度不变。
+  const last = token.slice(-1);
+  const flipped = last === "a" ? "b" : "a";
+  const wrongToken = token.slice(0, -1) + flipped;
+  assert.notEqual(wrongToken, token, "构造的错 token 必须与原值不同（这条断言就是防 1/64 的）");
+  assert.equal(wrongToken.length, token.length, "错 token 必须等长——长度不同会让「只比长度」的实现蒙混过关");
+  const wrong = await app.request("/rss.xml?token=" + encodeURIComponent(wrongToken));
   assert.equal(wrong.status, 401);
 
   const ok = await app.request("/rss.xml?token=" + encodeURIComponent(token));
