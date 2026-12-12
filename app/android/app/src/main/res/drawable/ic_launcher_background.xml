@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标背景：logo 底板渐变整版铺满 108dp（无圆角、无边距），遮罩交给系统。来源 docs/logo.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="12.4" android:startY="9.2"
+                android:endX="95.6" android:endY="98.8"
+                android:tileMode="clamp">
+                <item android:offset="0" android:color="#FF3B82F6"/>
+                <item android:offset="0.55" android:color="#FF2563EB"/>
+                <item android:offset="1" android:color="#FF1D4ED8"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

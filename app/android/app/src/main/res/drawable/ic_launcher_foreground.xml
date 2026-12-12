@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：三重环 + 扫描扇形 + 射线 + 三个点（不含底板）。108 画布 = 128 网格 x' = 0.8x + 2.8 -->
+<!-- 来源 docs/logo.svg，坐标已折算到 108，外环中心线 r=32（直径 64dp） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+        <path
+            android:pathData="M22,54 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.4"
+            android:strokeAlpha="0.28"
+        />
+        <path
+            android:pathData="M33.2,54 a20.8,20.8 0 1,0 41.6,0 a20.8,20.8 0 1,0 -41.6,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.4"
+            android:strokeAlpha="0.45"
+        />
+        <path
+            android:pathData="M44.4,54 a9.6,9.6 0 1,0 19.2,0 a9.6,9.6 0 1,0 -19.2,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.4"
+            android:strokeAlpha="0.72"
+        />
+        <path android:pathData="M54,54 L54,22 A32,32 0 0,1 76.64,31.36 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="54" android:startY="54"
+                    android:endX="86" android:endY="22"
+                    android:tileMode="clamp">
+                    <item android:offset="0" android:color="#0DFFFFFF"/>
+                    <item android:offset="1" android:color="#7AFFFFFF"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M54,54 L76.64,31.36"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round"
+        />
+        <path
+            android:pathData="M50,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 z"
+            android:fillColor="#FFFFFF"
+        />
+        <path
+            android:pathData="M68.8,34.8 a4.4,4.4 0 1,0 8.8,0 a4.4,4.4 0 1,0 -8.8,0 z"
+            android:fillColor="#34D399"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="1.6"
+        />
+        <path
+            android:pathData="M35.2,66.8 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0 z"
+            android:fillColor="#FBBF24"
+        />
+</vector>

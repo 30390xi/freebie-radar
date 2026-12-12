@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标单色版：完整剪影（三重环 + 扇形 + 射线 + 三点），纯白、透明底、无底板。来源 docs/logo.svg -->
+<!-- 环描边加粗到 4.5/128（此处 3.6），扇形压到 35% 不透明度，绿点白边去掉（描边套描边会糊） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+        <path
+            android:pathData="M54,54 L54,22 A32,32 0 0,1 76.64,31.36 Z"
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.35"
+        />
+        <path
+            android:pathData="M22,54 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.6"
+        />
+        <path
+            android:pathData="M33.2,54 a20.8,20.8 0 1,0 41.6,0 a20.8,20.8 0 1,0 -41.6,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.6"
+        />
+        <path
+            android:pathData="M44.4,54 a9.6,9.6 0 1,0 19.2,0 a9.6,9.6 0 1,0 -19.2,0 z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.6"
+        />
+        <path
+            android:pathData="M54,54 L76.64,31.36"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round"
+        />
+        <path
+            android:pathData="M50,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 z"
+            android:fillColor="#FFFFFF"
+        />
+        <path
+            android:pathData="M68.8,34.8 a4.4,4.4 0 1,0 8.8,0 a4.4,4.4 0 1,0 -8.8,0 z"
+            android:fillColor="#FFFFFF"
+        />
+        <path
+            android:pathData="M35.2,66.8 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0 z"
+            android:fillColor="#FFFFFF"
+        />
+</vector>

@@ -161,7 +161,7 @@ class PushService : Service() {
             )
             val builder = newBuilder(context, CHANNEL_ITEMS)
             builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_radar)
                 .setContentTitle(title.ifBlank { "资源雷达" }.take(120))
                 .setContentText(body.take(200))
                 .setStyle(Notification.BigTextStyle().bigText(body.take(600)))
