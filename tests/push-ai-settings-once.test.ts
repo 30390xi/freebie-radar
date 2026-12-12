@@ -174,8 +174,9 @@ function seedAppUser(settings: Record<string, unknown> = {}): number {
     now,
   );
   const userId = (get<{ id: number }>("SELECT last_insert_rowid() AS id") as { id: number }).id;
+  // 切通道必须在关闭状态下做（服务端通道护栏），所以先切再开
+  saveUserPushConfig(userId, { deliverVia: "app", enabled: false });
   saveUserPushConfig(userId, {
-    deliverVia: "app",
     enabled: true,
     quietEnabled: false,
     dedupeByTitle: false,

@@ -11,13 +11,16 @@ import 'models.dart';
 /// [message] 是给用户直接看的原文，不加「请稍后重试」这类兜底话术，
 /// 免得排查时看不出到底是连不上、401 还是响应不是 JSON。
 class ApiFailure implements Exception {
-  const ApiFailure(this.message, {this.status, this.needLogin = false, this.uri});
+  const ApiFailure(this.message, {this.status, this.needLogin = false, this.uri, this.code});
 
   final String message;
   final int? status;
 
   /// 服务端明确说「需要登录」（`{error, needLogin:true}` 或 401）。
   final bool needLogin;
+
+  /// 服务端在错误体里给的机器可读 code（如 `channel_locked`）。有它就别去猜文案。
+  final String? code;
   final Uri? uri;
 
   @override
@@ -77,7 +80,20 @@ abstract class RadarApi {
 
   /// 写个人状态：收藏 / 已读 / 关闭（hidden）。
   Future<ItemState> patchState(int id, {bool? starred, bool? read, bool? hidden});
+
+  /// 个人推送配置（App 通道）。未登录时服务端回 401（`needLogin`）。
+  Future<MyPushConfig> getMyPush();
+
+  /// 改个人推送配置。
+  ///
+  /// 回包里的 `settings` 是**服务端落库后的实际值**（阈值夹紧、五项覆盖都以它为准），
+  /// `adopted` 表示这次请求是否真的从全站复制了规则 —— 界面要按回包回填，别信自己提交的草稿。
+  Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch);
+
+  /// 按当前设置试算命中条数；[limit] 由服务端夹紧到 1..12。
+  Future<PushPreview> previewMyPush({int limit = 12});
 }
+
 
 /// 真的走 HTTP 的实现。
 ///
@@ -188,6 +204,24 @@ class HttpRadarApi implements RadarApi {
     return ItemState.fromJson(decoded);
   }
 
+
+  @override
+  Future<MyPushConfig> getMyPush() async {
+    return MyPushConfig.fromJson(await _json('GET', '/api/me/push'));
+  }
+
+  @override
+  Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch) async {
+    if (patch.isEmpty) throw const ApiFailure('没有要写的推送设置');
+    return MyPushConfig.fromJson(await _json('PATCH', '/api/me/push', body: patch));
+  }
+
+  @override
+  Future<PushPreview> previewMyPush({int limit = 12}) async {
+    return PushPreview.fromJson(
+      await _json('GET', '/api/me/push/preview', query: {'limit': '$limit'}),
+    );
+  }
   Uri? _lastUri;
 
   Future<Map<String, dynamic>> _json(
@@ -227,6 +261,7 @@ class HttpRadarApi implements RadarApi {
           _describeFailure(response.statusCode, response.reasonPhrase, uri, text),
           status: response.statusCode,
           needLogin: response.statusCode == 401 || _bodySaysNeedLogin(text),
+          code: _errorCode(text),
           uri: uri,
         );
       }
@@ -271,6 +306,22 @@ class HttpRadarApi implements RadarApi {
       if (decoded is Map && decoded['error'] is String) {
         final error = (decoded['error'] as String).trim();
         return error.isEmpty ? null : error;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  /// 服务端错误体里的机器可读 `code`（例如 `channel_locked`）。有它就别猜中文文案。
+  String? _errorCode(String body) {
+    final text = body.trim();
+    if (!text.startsWith('{')) return null;
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map && decoded['code'] is String) {
+        final code = (decoded['code'] as String).trim();
+        return code.isEmpty ? null : code;
       }
     } on FormatException {
       return null;

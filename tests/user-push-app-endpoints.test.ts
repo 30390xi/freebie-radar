@@ -21,8 +21,8 @@ const { Hono } = await import("hono");
 const db = await import("../src/server/db.ts");
 const pushWs = await import("../src/server/push-ws.ts");
 const { registerApi } = await import("../src/server/routes.ts");
-const { getUserPushConfig, saveUserPushConfig } = await import("../src/server/user-push.ts");
-const { getPushSettings, savePushSettings } = await import("../src/server/push.ts");
+const { getUserPushConfig, ruleSetOf, saveUserPushConfig } = await import("../src/server/user-push.ts");
+const { DEFAULT_SETTINGS, getPushSettings, savePushSettings } = await import("../src/server/push.ts");
 
 const app = new Hono();
 
@@ -70,11 +70,17 @@ async function patchPush(cookie: string, body: unknown): Promise<{ status: numbe
   return { status: res.status, text, body: JSON.parse(text) as Record<string, unknown> };
 }
 
+/** 切通道 + 开启必须两步：开着推送时换任何通道都会被服务端拒绝（channel_locked）。 */
+function enableApp(id: number, extra: Record<string, unknown> = {}) {
+  saveUserPushConfig(id, { deliverVia: "app", enabled: false });
+  return saveUserPushConfig(id, { ...extra, enabled: true });
+}
+
 /* ------------------------------ 必修 1 ------------------------------ */
 
 test("必修1：app 用户发测试消息 → 真投一帧 notice，响应带 delivered", async () => {
   const { id, cookie } = createUser();
-  saveUserPushConfig(id, { deliverVia: "app", enabled: true, quietEnabled: false });
+  enableApp(id, { quietEnabled: false });
   const frames: string[] = [];
   pushWs.registerPushConnection(id, { send: (data: string) => frames.push(data), close: () => {} }, "conn-1");
   assert.equal(pushWs.pushSocketConnectionCount(id), 1);
@@ -97,7 +103,7 @@ test("必修1：app 用户发测试消息 → 真投一帧 notice，响应带 de
 
 test("必修1：app 用户 0 连接 → 响应里不许出现 ok:true，连接表也不被污染", async () => {
   const { id, cookie } = createUser();
-  saveUserPushConfig(id, { deliverVia: "app", enabled: true });
+  enableApp(id);
   assert.equal(pushWs.pushSocketConnectionCount(id), 0);
 
   const res = await app.request("/api/me/push/test", { method: "POST", headers: { cookie } });
@@ -120,8 +126,8 @@ test("必修2：copyFromGlobal 时五项强制取自全站，客户端提交的�
   const global = getPushSettings();
   const { id } = createUser();
 
+  saveUserPushConfig(id, { deliverVia: "app", enabled: false });
   const cfg = saveUserPushConfig(id, {
-    deliverVia: "app",
     enabled: true,
     copyFromGlobal: true,
     // 客户端带全量 settings：这些值必须被忽略
@@ -149,8 +155,8 @@ test("必修2：不传 copyFromGlobal 时仍是 raw 优先（老行为不变）"
   savePushSettings({ kinds: ["deal"], obtainModes: ["promo", "free"], categories: ["ai"], instantScore: 88, batchScore: 66 });
   const { id } = createUser();
 
+  saveUserPushConfig(id, { deliverVia: "app", enabled: false });
   const cfg = saveUserPushConfig(id, {
-    deliverVia: "app",
     enabled: true,
     kinds: ["freebie"],
     obtainModes: ["free"],
@@ -166,18 +172,74 @@ test("必修2：不传 copyFromGlobal 时仍是 raw 优先（老行为不变）"
   assert.equal(cfg.settings.batchScore, 60);
 });
 
+test("必修2：PATCH /api/me/push 回执带 adopted 与复制后的五项 rules", async () => {
+  savePushSettings({ kinds: ["deal"], obtainModes: ["promo", "free"], categories: ["ai"], instantScore: 88, batchScore: 66 });
+  const global = getPushSettings();
+
+  // 已经是 app 通道、且改过阈值的老用户：显式「复制全站规则」必须真的覆盖并回执
+  const { id, cookie } = createUser();
+  enableApp(id, { instantScore: 80, batchScore: 60 });
+
+  const res = await patchPush(cookie, { copyFromGlobal: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.adopted, true, "动作发生就必须回 adopted=true");
+  assert.deepEqual(res.body.rules, ruleSetOf(global), "rules 必须是落库后的五项实际值");
+  const settings = res.body.settings as { instantScore: number; batchScore: number };
+  assert.equal(settings.instantScore, 88, "回执与 settings 必须一致（都是覆盖后的值）");
+
+  // R1 端到端：telegram 通道、推送开着的用户点复制 → 规则变了、通道没变、enabled 仍 true
+  const second = createUser();
+  saveUserPushConfig(second.id, {
+    deliverVia: "telegram",
+    botToken: "123456789:AAAAAAAAAAAAAAAAAAAAAAAA",
+    chatId: "chat-receipt",
+    enabled: true,
+    instantScore: 41,
+  });
+  const response = await patchPush(second.cookie, { copyFromGlobal: true });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.adopted, true, "复制与通道无关");
+  assert.deepEqual(response.body.rules, ruleSetOf(global), "telegram 用户的规则也被整份覆盖");
+  const after = (response.body.settings ?? {}) as { deliverVia?: string; enabled?: boolean };
+  assert.equal(after.deliverVia, "telegram", "复制不许把通道换成 app");
+  assert.equal(after.enabled, true, "复制不许把推送关掉");
+  assert.equal(getUserPushConfig(second.id).enabled, true);
+  assert.equal(getUserPushConfig(second.id).settings.deliverVia, "telegram");
+});
+
 test("必修2：batchScore ≤ instantScore 的夹紧仍生效", () => {
   const { id } = createUser();
-  const cfg = saveUserPushConfig(id, { deliverVia: "app", enabled: true, instantScore: 50, batchScore: 80 });
+  const cfg = enableApp(id, { instantScore: 50, batchScore: 80 });
   assert.equal(cfg.settings.instantScore, 50);
   assert.equal(cfg.settings.batchScore, 50, "攒批阈值不得高于即时阈值");
+});
+
+test("F1：只改即时门槛时，攒批门槛按出厂比例重算（70/60 → 50/43 → 80/69）", () => {
+  const { id } = createUser();
+  enableApp(id);
+  // 出厂默认 70/60（DEFAULT_SETTINGS），先确认起点
+  const start = getUserPushConfig(id).settings;
+  assert.equal(start.instantScore, DEFAULT_SETTINGS.instantScore);
+  assert.equal(start.batchScore, DEFAULT_SETTINGS.batchScore);
+
+  const low = saveUserPushConfig(id, { instantScore: 50 });
+  assert.equal(low.settings.instantScore, 50);
+  assert.equal(low.settings.batchScore, 43, "round(50 * 60/70) = 43");
+
+  const back = saveUserPushConfig(id, { instantScore: 80 });
+  assert.equal(back.settings.instantScore, 80);
+  assert.equal(back.settings.batchScore, 69, "round(80 * 60/70) = 69 —— 不是被永久夹低的 50");
+
+  // 显式提交 batchScore 时行为不变（仍夹紧到 ≤ instantScore）
+  const explicit = saveUserPushConfig(id, { instantScore: 80, batchScore: 40 });
+  assert.equal(explicit.settings.batchScore, 40);
 });
 
 /* ------------------------------ 必修 3 ------------------------------ */
 
 test("必修3：调非通道字段不会把 deliverVia 回写成 telegram", async () => {
   const { id, cookie } = createUser();
-  saveUserPushConfig(id, { deliverVia: "app", enabled: true });
+  enableApp(id);
 
   const res = await patchPush(cookie, { enabled: true, quietHours: "23:00-07:00", maxPerHour: 12 });
   assert.equal(res.status, 200, res.text);
@@ -190,11 +252,12 @@ test("必修3：调非通道字段不会把 deliverVia 回写成 telegram", asyn
 
 test("必修3：app → telegram 必须同时关推送（400，且不写入）", async () => {
   const { id, cookie } = createUser();
-  saveUserPushConfig(id, { deliverVia: "app", enabled: true });
+  enableApp(id);
 
   const bad = await patchPush(cookie, { deliverVia: "telegram", enabled: true });
   assert.equal(bad.status, 400, bad.text);
-  assert.match(String(bad.body.error), /切换通道请先关闭推送/);
+  assert.match(String(bad.body.error), /请先关闭推送 → 切换通道 → 再开启推送/);
+  assert.equal(bad.body.code, "channel_locked", "拒绝要带机器可读的 code，App 不用猜文案");
   assert.equal(getUserPushConfig(id).settings.deliverVia, "app", "被拒的请求不得部分写入");
   assert.equal(getUserPushConfig(id).enabled, true, "被拒的请求不得改动 enabled");
 
@@ -204,9 +267,33 @@ test("必修3：app → telegram 必须同时关推送（400，且不写入）",
   assert.equal(getUserPushConfig(id).settings.deliverVia, "telegram");
 });
 
+test("通道护栏：telegram 开启中直接切到 app → 400，且 GET 回包逐字段不变", async () => {
+  const { id, cookie } = createUser();
+  saveUserPushConfig(id, {
+    deliverVia: "telegram",
+    botToken: "123456789:AAAAAAAAAAAAAAAAAAAAAAAA",
+    chatId: "chat-r1",
+    enabled: true,
+    kinds: ["freebie"],
+    instantScore: 55,
+  });
+
+  const snapshot = async () => {
+    const res = await app.request("/api/me/push", { headers: { cookie } });
+    return (await res.json()) as Record<string, unknown>;
+  };
+  const before = await snapshot();
+
+  // 这就是返工前 App 会发的那种请求：一步把通道切到 app 且保持开启
+  const bad = await patchPush(cookie, { deliverVia: "app", enabled: true });
+  assert.equal(bad.status, 400, bad.text);
+  assert.equal(bad.body.code, "channel_locked");
+  assert.deepEqual(await snapshot(), before, "被拒绝的请求不许有任何副作用（不只是状态码）");
+});
+
 test("必修3：app 用户的 GET /api/me/push 报 ready 与 channel 都是 app", async () => {
   const { id, cookie } = createUser();
-  saveUserPushConfig(id, { deliverVia: "app", enabled: true });
+  enableApp(id);
 
   const res = await app.request("/api/me/push", { headers: { cookie } });
   const body = (await res.json()) as { channel?: string; ready?: boolean; config?: { hasToken?: boolean; chatId?: string } };

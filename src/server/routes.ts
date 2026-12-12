@@ -54,7 +54,10 @@ import {
   flushUserBatches,
   getUserPushConfig,
   previewUserPush,
-  saveUserPushConfig,
+  CHANNEL_LOCKED_CODE,
+  ChannelLockedError,
+  ruleSetOf,
+  saveUserPushConfigWithReceipt,
   userPushLogs,
   userPushStats,
   loadUserBlockRules,
@@ -3605,9 +3608,22 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "无效的请求体" }, 400);
     try {
-      const cfg = saveUserPushConfig(userId, body as never);
-      return c.json({ config: cfg, settings: cfg.settings, stats: userPushStats(userId), quiet: isQuietNow(cfg.settings) });
+      // adopted：本次请求是否真的从全站复制了五项规则（动作发生即 true，不看值有没有变）。
+      // rules：复制后落库的实际值，客户端拿它回填界面，不用请求里的 raw。
+      const { config: cfg, adopted } = saveUserPushConfigWithReceipt(userId, body as never);
+      return c.json({
+        config: cfg,
+        settings: cfg.settings,
+        adopted,
+        rules: ruleSetOf(cfg.settings),
+        stats: userPushStats(userId),
+        quiet: isQuietNow(cfg.settings),
+      });
     } catch (err) {
+      // 通道被锁的拒绝带 code：App 靠它（而不是猜文案）决定是否替用户「关 → 切 → 再开」
+      if (err instanceof ChannelLockedError) {
+        return c.json({ error: err.message, code: CHANNEL_LOCKED_CODE }, 400);
+      }
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
   });

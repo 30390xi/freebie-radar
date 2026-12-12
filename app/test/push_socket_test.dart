@@ -74,6 +74,8 @@ class Harness {
       },
       backoff: backoff ?? (_) => const Duration(milliseconds: 5),
     );
+    // AppState 也是建好连接后再挂 notice 回调（工厂签名不用跟着改）
+    client.onNotice = notices.add;
   }
 
   late final PushSocketClient client;
@@ -81,6 +83,7 @@ class Harness {
   final List<Uri> uris = [];
   final List<Map<String, String>> headers = [];
   final List<PushItem> items = [];
+  final List<String> notices = [];
 }
 
 void main() {
@@ -204,5 +207,62 @@ void main() {
     await harness.sockets.single.drop();
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(harness.sockets, hasLength(1));
+  });
+
+  /* ----------------------- 帧分发：item / notice 互不串门 ----------------------- */
+
+  test('item 帧只走 onItem，不碰 onNotice', () async {
+    final harness = Harness();
+    await harness.client.start();
+    await waitUntil(() => harness.sockets.length == 1);
+
+    await harness.sockets.single.emit('{"type":"item","item":{"id":7,"title":"免费领取"}}');
+
+    expect(harness.items, hasLength(1));
+    expect(harness.items.single.id, 7);
+    expect(harness.notices, isEmpty);
+  });
+
+  test('notice 帧只走 onNotice，不产生条目', () async {
+    final harness = Harness();
+    await harness.client.start();
+    await waitUntil(() => harness.sockets.length == 1);
+
+    await harness.sockets.single.emit('{"type":"notice","text":"资源雷达测试消息","at":"2026-12-12T00:00:00.000Z"}');
+
+    expect(harness.notices, ['资源雷达测试消息']);
+    expect(harness.items, isEmpty);
+  });
+
+  test('回归：notice 帧里塞了合法 item 也只弹提示，不当成条目', () async {
+    final harness = Harness();
+    await harness.client.start();
+    await waitUntil(() => harness.sockets.length == 1);
+
+    // Dart 的空 case 会贯穿：item / notice 共用一个 body 时，这条帧会触发一次 onItem
+    await harness.sockets.single.emit(
+      '{"type":"notice","text":"有预览条目也别推","item":{"id":42,"title":"不该被当成条目"}}',
+    );
+
+    expect(harness.notices, ['有预览条目也别推']);
+    expect(harness.items, isEmpty, reason: 'notice 分支绝不能读 decoded[item]');
+  });
+
+  test('未知 type / 非 JSON / 非对象：不抛异常、两个回调都不动，后面还能继续收', () async {
+    final harness = Harness();
+    await harness.client.start();
+    await waitUntil(() => harness.sockets.length == 1);
+
+    await harness.sockets.single.emit('not-json-at-all');
+    await harness.sockets.single.emit('[1,2,3]');
+    await harness.sockets.single.emit('{"type":"something-new","payload":1}');
+    await harness.sockets.single.emit('{"type":"item"}'); // 缺 item 字段
+
+    expect(harness.items, isEmpty);
+    expect(harness.notices, isEmpty);
+    expect(harness.client.isConnected, isTrue, reason: '坏帧不能把连接判死');
+
+    await harness.sockets.single.emit('{"type":"item","item":{"id":8,"title":"还能收"}}');
+    expect(harness.items, hasLength(1));
   });
 }

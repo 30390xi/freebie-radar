@@ -66,9 +66,14 @@
 - **离线不补发**：连接表只在本进程内存里，关着 App 期间产生并命中的条目**不会**在下次打开时补推。离线（0 条连接）的 app 用户在派发阶段就被跳过 —— 既没有可投递的目标，也能避免 `user_push_deliveries` 堆一批永远读不到的 `queued` 行、白占频控预算。
 - **不会重复**：`enabled = 1` 的用户本来就被全站广播（`broadcastGlobalPush`）排除，同一条只会从这条通道到达一次。
 - **消息类型**：除了 `hello` / `ping` / `item`，还有 `{ "type": "notice", "text": "...", "at": "..." }` —— 纯提示条，没有条目载荷，客户端点不开也不该进列表。目前只有「测试消息」用它：`POST /api/me/push/test` 在 app 通道下会给该用户的在线连接真投一帧 `notice`，并按送达的连接数回 `{ ok: true, channel: "app", delivered: N }`；**没有在线连接时回 `{ ok: false, channel: "app", error: "App 当前没有在线连接，请先打开 App" }`（HTTP 200）**，不会谎报成功。旧版本 App 的消息 `switch` 没有 `default` 分支，收到未知 `type` 会静默忽略，不会崩。
-- **`copyFromGlobal`**：`PATCH /api/me/push` 可带 `copyFromGlobal: true`（请求级开关，不落库）。仅在**同一次请求把 `deliverVia` 设为 `app`** 且该用户**此前没有自定义过筛选口径**时生效 —— 判定标准是 `kinds` / `obtainModes` / `categories` / `instantScore` / `batchScore` 与出厂默认逐项相等；生效时用全站规则覆盖这几项，**客户端同时提交了同名字段也以全站为准**。已有自定义值一律不覆盖（例：`instantScore = 80` 的用户切到 app 后仍是 80）。
-- **切通道先关推送**：把 `deliverVia` 从 `app` 改成 `telegram` / `webhook` 时，同一次请求必须带 `enabled: false`，否则 `PATCH /api/me/push` 回 400「切换通道请先关闭推送」。这条挡的是「某处静默把 app 改写掉」——那样用户既被全站广播排除、又发不出 Telegram。网页端的切换动作本来就带 `enabled: false`。
-
+- **`copyFromGlobal`**：`PATCH /api/me/push` 可带 `copyFromGlobal: true`（请求级开关，不落库）。**与通道无关**：只要显式带这个 flag，就用全站规则整份替换 `kinds` / `obtainModes` / `categories` / `instantScore` / `batchScore` 五项，**客户端同时提交了同名字段也以全站为准**；已经有自定义值的老用户（例：`instantScore = 80`）点「复制全站规则」也会被替换成全站值 —— 否则这个按钮对老用户等于假的。复制**绝不改通道、也不改开关**：通道只由 `deliverVia` 决定，而「复制全站规则」这个动作不带它（App 的按钮只发 `{copyFromGlobal:true}`）。
+- **复制回执**：`PATCH /api/me/push` 的响应里带 `adopted` 与 `rules`。`adopted` 表示**本次请求真的执行了复制**（动作发生即 `true`，与「值有没有发生变化」无关）；`rules` 是复制后**落库**的五项实际值，客户端拿它回填界面，不要用自己提交的 raw。`GET /api/me/push` 不返回这两个字段。
+- **为什么去掉「此前没自定义过」这层保护是安全的**：`copyFromGlobal` 只由显式用户动作产生。服务端改动提交时全仓只有本文档、`src/server/user-push.ts`（类型声明 + 判断 + 辅助函数）和 `tests/*.test.ts`（用例里显式传）出现它，`src/web` 与 `app/lib` 零命中；本 PR 之后 `app/lib` 也只多出两处显式调用（App 首次开启、页面上的「复制全站规则」按钮）。采集 / 调度 / 日报 / 全站群推路径零调用点，因此不存在自动带 flag 的静默覆盖路径。**谁以后给自动路径加上这个 flag，就等于把「静默覆盖用户规则」带了回来。**
+- **只改即时门槛时，攒批门槛按出厂比例重算**：`PATCH` 里带 `instantScore` 却不带 `batchScore` 时，服务端按 `DEFAULT_SETTINGS` 的 **60/70** 推导 `batchScore = min(round(instantScore × 60 / 70), instantScore)`（默认值以后变了这里自动跟）。不做这件事的话 `min(原攒批值, 即时值)` 会把攒批门槛**永久夹低**：默认 70/60 拖到 50 变成 50/50，再拖回 80 还是 80/50。显式提交 `batchScore` 时行为不变（仍夹紧到 `≤ instantScore`）。
+- **切通道必须先关推送（任何方向）**：`nextSettings.deliverVia !== cur.settings.deliverVia && enabled` 一律拒绝，回 400：
+  `{ "error": "请先关闭推送 → 切换通道 → 再开启推送（通道在开启状态下不能直接切换）", "code": "channel_locked" }`。
+  两个方向都有害：`app → 其他` 会让用户既掉出全站广播、又发不出 Telegram/Webhook（双向失联）；`其他 → app` 会让 Telegram 上的个人推送**悄悄停掉**。拒绝发生在写库之前（零副作用：`enabled` / `settings` / `updated_at` 全不动）。
+  App 与网页的通道切换本来就走「先 `{deliverVia, enabled:false}` 再开」两步，网页端一直是这么做的；App 遇到 `channel_locked` 会替用户把「关 → 切 → 再开」串起来做，每步都有提示。
 > 个人日报（`daily_enabled`）目前仍只投递 Telegram / Webhook，app 通道的用户不会收到个人日报。
 
 #### 回退 app 通道

@@ -121,7 +121,9 @@ test("Webhook：DNS 任一记录为内网都拒绝，合法结果用于 socket �
 
 test("Webhook 渠道无需 Bot 凭据，单独保存阈值不能把渠道重置成 Telegram", () => {
   const uid = userIds[0]!;
-  const cfg = saveUserPushConfig(uid, { deliverVia: "webhook", webhookUrl: "https://example.com/hook", enabled: true });
+  // 通道必须在关闭状态下切（服务端护栏：开着推送直接换通道会被拒绝）
+  saveUserPushConfig(uid, { deliverVia: "webhook", webhookUrl: "https://example.com/hook", enabled: false });
+  const cfg = saveUserPushConfig(uid, { enabled: true });
   assert.equal(cfg.enabled, true); assert.equal(cfg.hasToken, false);
   assert.equal(saveUserPushConfig(uid, { instantScore: 40 }).settings.deliverVia, "webhook");
   assert.throws(() => saveUserPushConfig(uid, { webhookUrl: "http://127.0.0.1/hook" }), /内网/);

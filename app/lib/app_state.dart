@@ -112,6 +112,7 @@ class AppState extends ChangeNotifier {
   int _lastSeenPushItemId = 0;
   PushSocketClient? _pushSocket;
   final StreamController<int> _pushOpenItems = StreamController<int>.broadcast();
+  final StreamController<String> _pushNotices = StreamController<String>.broadcast();
   int? _queuedPushItemId;
 
   String get baseUrl => _baseUrl;
@@ -151,6 +152,10 @@ class AppState extends ChangeNotifier {
 
   /// 点系统通知要打开的条目 id；由根导航订阅（见 main.dart）。
   Stream<int> get pushOpenItems => _pushOpenItems.stream;
+
+  /// 服务端推来的纯提示帧（`notice`）：只用来弹一句提示，没有条目、没有 id。
+  /// 推送设置页订阅它弹 SnackBar；不接 `pushOpenItems`，永远不会跳详情。
+  Stream<String> get pushNotices => _pushNotices.stream;
 
   /// 冷启动时通知点击可能早于订阅者：这里取一次排队的 id。
   int? takeQueuedPushItem() {
@@ -391,6 +396,9 @@ class AppState extends ChangeNotifier {
       session: _session,
       onItem: _onPushItem,
     );
+    // notice 帧的回调挂在这里而不是工厂签名里：注入假连接的测试不用跟着改，
+    // 而且「谁负责显示」只有一个答案（AppState 的 pushNotices 流）。
+    socket.onNotice = _onPushNotice;
     await socket.start();
     if (!_pushCatchUpRan) {
       _pushCatchUpRan = true;
@@ -405,6 +413,12 @@ class AppState extends ChangeNotifier {
     _pushCatchUpRan = false;
     await socket?.stop();
     await _pushHost.stop();
+  }
+
+  /// 纯提示帧：只转给订阅者弹提示，不碰通知、不记 id、不跳详情。
+  void _onPushNotice(String text) {
+    if (_pushNotices.isClosed) return;
+    _pushNotices.add(text);
   }
 
   void _onPushItem(PushItem item) {
@@ -472,6 +486,7 @@ class AppState extends ChangeNotifier {
     unawaited(socket?.stop() ?? Future<void>.value());
     unawaited(_pushHost.stop());
     unawaited(_pushOpenItems.close());
+    unawaited(_pushNotices.close());
     super.dispose();
   }
 

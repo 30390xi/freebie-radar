@@ -158,4 +158,13 @@ class _LoginRequiredApi implements RadarApi {
   @override
   Future<ItemState> patchState(int id, {bool? starred, bool? read, bool? hidden}) =>
       inner.patchState(id, starred: starred, read: read, hidden: hidden);
+
+  @override
+  Future<MyPushConfig> getMyPush() => inner.getMyPush();
+
+  @override
+  Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch) => inner.patchMyPush(patch);
+
+  @override
+  Future<PushPreview> previewMyPush({int limit = 12}) => inner.previewMyPush(limit: limit);
 }
