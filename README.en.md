@@ -280,6 +280,7 @@ Full documentation site: <https://zichuanlan.github.io/freebie-radar/>
 - [`docs/ai.md`](docs/ai.md) — AI semantic review rules and misclassification control
 - [`docs/push.md`](docs/push.md) — multi-route push tiers, timing, dedupe and quiet hours
 - [`docs/workspace-architecture.md`](docs/workspace-architecture.md) — UI pages, URL state, request scoping & component boundaries
+- [`docs/android-assets.md`](docs/android-assets.md) — Android launcher icon layers, adaptive icon and notification small icon rules
 - [`docs/ui-review.md`](docs/ui-review.md) — UI workflows, visual hierarchy & interaction audit
 - [`CHANGELOG.md`](CHANGELOG.md) — release notes
 
