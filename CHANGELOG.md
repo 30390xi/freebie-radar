@@ -1,5 +1,89 @@
 # 变更记录
 
+## v1.10.0 — 2026-12-11
+
+这一版把个人推送补成完整链路：App 能收按自己规则筛出来的条目，也能在「我的 → 提醒」里挑内容、先试算再保存；Web 游客侧的回显与计数改用同一口径，采集的插入线与清理线也对齐了。
+
+### 新增
+
+- **个人推送新增 app 投递通道（仅服务端）（#50）**：`deliverVia` 多一个 `app`，仍然走
+  既有引擎（静默时段 / 频控 / 去重 / AI 判定 / 路由分流），只是不外发——投递成功后由
+  `broadcastPersonalPush` 推给该用户的 App 长连接。纯 App 用户此前收不到「按自己规则」
+  的通知：`saveUserPushConfig` 硬校验必须有 telegram / webhook 通道，而全站广播只发给
+  `enabled=0` 的在线用户、不看个人规则。app 用户不再要求 token / chat，
+  `GET /api/me/push` 的 `ready` 对 app 恒为真；`activeUsers` 对 0 连接的 app 用户直接跳过
+  （离线零收益，也避免 `user_push_deliveries` 堆 `queued`）。`push-ws.ts` 一行未改：重复
+  投递由 `usersWithEnabledPersonalPush()` 的 `enabled=1` 排除兜住
+- **推送内容设置（形态 / 分类 / 最低分 + 试算 + 复制全站规则）（#52）**：「我的 → 提醒」
+  原来只有一个开关，现在能选内容子集。三个控件对应服务端字段：形态 = `obtainModes`
+  （6 项全露出，至少留一项，全取消只提示不提交）、分类 = `categories`（多选 + 全选 /
+  全不选 + 已选 N/M，空数组文案写明是「不限」而不是「一个都不推」）、最低分 =
+  `instantScore`（0–100 步长 5；`batchScore` 由服务端夹紧，App 里不出现只属于专题路由的
+  `minScore`）。试算走 `GET /api/me/push/preview?limit=12`，标题拆成「即时 N 条 · 攒批 M 条」
+  ——合成一个总数会被读成「马上会收到 N 条」，而攒批有 `batchIntervalMin` 延迟；副行给
+  `matched / scanned`，并写明「按规则命中算，不等于一定推送」与「限时 / 兑换码类条目先经过
+  获取方式判定，不受最低分影响」
+- **「复制全站规则」做成真按钮，回执显式**：只发 `{copyFromGlobal:true}`，不再夹带
+  `deliverVia`——复制与通道无关，带上它就成了「开着推送切通道」。`PATCH /api/me/push`
+  新增回执字段 `adopted`（本次请求真的执行了复制，动作发生即 true，与值是否变化无关）与
+  `rules`（复制后落库的五项实际值，取自 `ruleSetOf(cfg.settings)`，不用请求里的 raw）；
+  文案写明是拷贝不是跟随，全站以后改了不会同步。旧的 `adoptGlobal` 要求「本次请求切到
+  app」且「此前没自定义过筛选口径」，让这个按钮对老用户等于假的——`instantScore=80` 的人
+  点下去什么都不会变；现在只保留「必须在 app 通道」这个前提，删掉随之不再使用的
+  `hasCustomPushRules` 与 `sameRuleSet`。没有任何自动路径会带这个 flag：`src/web` 与
+  `app/lib` 零命中，采集 / 调度 / 日报 / 全站群推零命中。首次开启（规则仍与 defaults 逐项
+  相等）才带它，已经调过阈值的人不替他覆盖
+- **推送通道在开启状态下不能直接切换**：`deliverVia` 与 `enabled` 同时变一律拒绝，回
+  `{ code: "channel_locked" }`，拒绝发生在写库之前、零副作用。换通道只能「关 → 切换 →
+  再开」：App 端 Telegram 正在推时先弹确认，取消则开关回弹、一个请求都不发；每步都有提示，
+  遇到 `channel_locked` 还会替用户把那两步重做一遍
+- **`push_socket` 新增 `notice` 帧**：交给 `AppState.pushNotices`，设置页弹 SnackBar，不当成
+  item、不发系统通知、不跳详情。`item` 与 `notice` 拆成两个独立分支——原来 `item` 的空
+  `case` 贯穿到 `notice` 的 body，`notice` 只要带 `item` 字段就会触发 `onItem`
+
+### 修复
+
+- **游客关闭 / 屏蔽要有回显，「已关闭」计数改取可解析数（#49）**：`lib/guestFilter.ts` 把
+  `filterLocalGuestState` / `guestVisibleTotal` / `closedCount` / `guestIdsParam` /
+  `unresolvedHiddenIds` 收成纯函数，列表与 App 复用同一口径，不再各写一遍过滤表达式。
+  「共 N 条」在游客态扣掉本机已隐藏与被屏蔽词命中的行（行没了数字跟着动），
+  「已关闭 / 已收藏」两个 `?ids=` 视图不叠这层过滤；「已关闭 N」改取
+  `GET /api/items?preset=hidden&ids=…` 的 `total`——服务端只数 `status='active'`、未删除、
+  且通过游客可见性过滤的行，不再用 localStorage 数组长度。关闭 / 恢复 / 屏蔽各给一次
+  toast；本地记录一条都解析不出来时给出说明与「清理失效记录」（只清 `guest.hidden` 里
+  解析不出的 id，收藏 / 已读不动）
+- **「清理失效记录」不再误删有效记录**：抽出 `GUEST_IDS_MAX = 100`，与服务端 `?ids=` 的
+  `slice(0, 100)` 同口径；`staleHiddenIds` 内部先截断再判失效，调用方不可能忘了截。另加
+  门禁：只有「已关闭」列表那次 `?ids=` 请求（`preset === "hidden"`）才允许清理，侧栏
+  `limit=1` 的探针只有 0–1 条，拿它判失效会删光有效记录。改前实测（同一场景：本机 150 条
+  = 前 100 条已失效 + 后 50 条真实有效）提示「已清理 150 条」并把 50 条有效记录一起删掉；
+  改后提示「已清理 100 条」，50 条真实记录一条没少
+- **无图 / 加载失败统一画类别符号**：新增 `lib/categoryIcons.ts`（category → lucide 图标名，
+  纯 `.ts`，测试直接拿 `src/shared/taxonomy.ts` 的 `CATEGORY_KEYS` 逐条比对，26 个分类各有
+  专属图标，pan / course / edu 不许撞车）与 `components/CategoryGlyph.tsx`（淡底 `ink-100` +
+  单色图标，无阴影无渐变，卡片与列表行共用）。卡片媒体位固定渲染 16:9 槽位、符号垫在
+  `<img>` 下面：无图、图没到第一帧、图挂了都是同一个符号，不再出现整块不渲染或空心灰；
+  列表行左侧固定 24px 符号槽，行高与列内字号不变
+- **插入线与清理线对齐（#51）**：`collectors/index.ts` 的 `staleCutoffMs` 以前只看
+  `keptDays`，默认 60/180 时插入线比非 `ai_keep` 条目的删除线（`itemDays=60`）宽 120 天，
+  落在这 120 天里的条目每次都是「清理删掉 → 采集重建」，`first_seen_at` 反复重置、AI 分类
+  重复消耗。改成 `max(min(itemDays, keptDays), 7)`：`min` 与 `retention.ts` 的两条清理计划
+  对齐（非 `ai_keep` 按 `itemDays`、`ai_keep=1` 按 `keptDays`），地板固定 7 天——`itemDays`
+  与 `keptDays` 可配到 1 天，窗口不能跟着塌，也要覆盖一次抓取周期（V2EX 120s 轮询 + RSS
+  分页）。`getRetention()` 改成只调一次，避免两次读之间被 PATCH 拼出「`itemDays` 新值 +
+  `keptDays` 旧值」这种现实中不存在的组合
+
+### 其他 / 内部改动
+
+- 插入线收窄的副作用：历史回填窗口随之变窄且不可逆——现在被判 `drops.stale` 的老条目不会
+  入库，之后再把 `itemDays` 调大也补不回来（上游窗口早已滚过去），上线首日 `drops.stale`
+  可能抬高。丢的只是超出上游窗口的那部分：RSS / HTML 源仍在窗口内的条目下一轮能自己回来，
+  V2EX 只有最新 10 条窗口，滚出去的丢了就是丢了
+- 对齐是条件式的，不是「永远相等」：`min(itemDays, keptDays) ≥ 7` 时插入线与 `itemDays`
+  这条删除线等宽（生产现为 7/30，参数化用例覆盖的 60/180 也如此）；`itemDays < 7` 时地板
+  把插入线托在 7 天，`[itemDays, 7)` 这段仍会「删了又建」，要真不 churn 就得让配置本身 ≥ 7。
+  `ai_keep=1` 的条目按 `keptDays` 活、能进 7~30 天那段是保留语义，不是 bug
+
 ## v1.9.0 — 2026-12-11
 
 这一版把手机 App 推到能日常用：LINUX DO / GitHub 登录、自己维持长连接收推送、列表 / 详情 / 我的三屏按设计令牌重做；采集侧则把「空转」查清楚——不是抓不到，是四个出口记成了一个数。
