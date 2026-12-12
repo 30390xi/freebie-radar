@@ -17,6 +17,7 @@
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "i18n:check": "node --no-warnings scripts/i18n-check.mjs",
+    "check:icons": "node --no-warnings scripts/check-notification-icon.mjs",
     "benchmark": "node --no-warnings scripts/benchmark.mjs",
     "diagnose": "tsx src/server/cli.ts diagnose",
     "obtain": "tsx src/server/cli.ts obtain",

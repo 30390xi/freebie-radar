@@ -24,6 +24,10 @@ runs:
       shell: bash
       run: node --test tests/*.test.ts
 
+    - name: Notification icon
+      shell: bash
+      run: node --no-warnings scripts/check-notification-icon.mjs
+
     - name: Build web
       shell: bash
       run: npx vite build

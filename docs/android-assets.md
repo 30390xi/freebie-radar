@@ -8,12 +8,12 @@ App 侧所有会被系统当图标、剪影或遮罩用的图片资源都列在�
 
 | 资源 | 路径 | 用途 | 会被当剪影吗 |
 | --- | --- | --- | --- |
-| 传统启动图标 | `mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher.png`（48/72/96/144/192） | Android 7 及以下、老启动器 | 否（满版不透明底，**只能当启动图标**） |
+| 传统启动图标 | `mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher.png`（48/72/96/144/192） | Android 7 及以下、老启动器 | 否（满版底板，实测不透明 80.5%（48×48）/ 78.3%（192×192），**只能当启动图标**） |
 | 圆形启动图标 | `mipmap-*/ic_launcher_round.png` | `android:roundIcon` | 否 |
 | 自适应图标 | `mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml` | Android 8+ | 否（三层分别渲染） |
 | 自适应 · 背景 | `drawable/ic_launcher_background.xml` | 渐变整版铺满 0..108，不加圆角不留边距 | 否 |
-| 自适应 · 前景 | `drawable/ic_launcher_foreground.xml` | 三重环 + 扫描扇形 + 射线 + 三个点，128 网格缩 0.80 居中（外环直径 64dp，落在 66dp 可见区内） | 否 |
-| 自适应 · 单色 | `drawable/ic_launcher_monochrome.xml` | Android 13 主题图标，纯白剪影、透明底、无底板 | 是（系统用主题色填充不透明部分） |
+| 自适应 · 前景 | `drawable/ic_launcher_foreground.xml` | 三重环 + 扫描扇形 + 射线 + 三个点，128 网格缩 0.80 居中（外环直径 64dp，落在 66dp 可见区内）；三个环 `strokeWidth` 2.4、`strokeAlpha` 0.28/0.45/0.72，扫描扇形渐变 `#0DFFFFFF`→`#7AFFFFFF`（0.05→0.48），射线与三个点不透明 | 否 |
+| 自适应 · 单色 | `drawable/ic_launcher_monochrome.xml` | Android 13 主题图标，纯白剪影、透明底、无底板；三个环 `strokeWidth="3.6"` **全不透明**，扫描扇形 `fillColor="#FFFFFF"` + `fillAlpha="0.35"`，射线与三个点（圆心点 / 绿点 / 黄点）为纯白不透明 | 是（系统用主题色填充不透明部分） |
 | 通知小图标 | `drawable-*/ic_stat_radar.png`（24/36/48/72/96） | `PushService` 的 `setSmallIcon` | 是（系统只取 alpha，再用通知栏颜色 tint） |
 
 两处容易踩的实现细节：
@@ -31,13 +31,34 @@ App 侧所有会被系统当图标、剪影或遮罩用的图片资源都列在�
 
 ### 2. 满版不透明底（含渐变、底板）的图，不得用于 `setSmallIcon`
 
-通知栏的小图标只取 alpha 当剪影，然后用通知栏的前景色 tint。满版不透明底意味着 alpha 处处为 1，剪影就是整个画布的圆角方块，通知里出现一个实心坨。
+通知栏的小图标只取 alpha 当剪影，然后用通知栏的前景色 tint。满版底板（渐变或纯色）铺满画布，剪影就是整个画布的圆角方块，通知里出现一个实心坨。
+
+**「满版」不等于「不透明占比 100%」**：圆角、边距、抗锯齿边缘本来就有透明像素。实测（alpha == 0 的像素占比）：
+
+| 文件 | 尺寸 | 全透明占比 | 不透明占比 |
+| --- | --- | --- | --- |
+| `mipmap-mdpi/ic_launcher.png` | 48×48 | 450/2304 = 19.5% | 80.5% |
+| `mipmap-xxxhdpi/ic_launcher.png` | 192×192 | 7983/36864 = 21.7% | 78.3% |
+| `drawable-mdpi/ic_stat_radar.png` | 24×24 | 383/576 = 66.5% | 33.5% |
+| `drawable-xxxhdpi/ic_stat_radar.png` | 96×96 | 6882/9216 = 74.7% | 25.3% |
+
+**判据：`setSmallIcon` 指向的图，mdpi 档不透明像素占比必须 < 60%**，由 `scripts/check-notification-icon.mjs`（`pnpm check:icons`、CI 的 `Notification icon` 步骤）拦截。
+
+- 为什么不写成「不透明占比 = 100%」：启动图标实测 80.5% / 78.3%，拿它当上限等于不设门槛 —— 真出事的那张图恰好会被放过；
+- 为什么是 60%：通知剪影只该留下笔画（本例 33.5%），60% 给足余量，又能把「底板 + 字形」这类整块图（实测 78–81%）挡在外面。
 
 启动图标必须满版，通知图标必须**只有笔画不透明** —— 这两件事互相排斥，所以不能用同一份资源。
 
 ### 3. 通知类图标单独出 `ic_stat_*`，不复用启动器图标或 monochrome 层
 
-monochrome 层是给 Android 13 主题图标用的，它的环带 `strokeAlpha` 0.28/0.45/0.72 —— 那是启动器场景下的层次，系统统一下色时有意为之。放到 24dp 通知栏上，这些环会淡到看不见。
+`strokeAlpha` 0.28/0.45/0.72 在**前景层**（`drawable/ic_launcher_foreground.xml` 第 14/20/26 行），不在 monochrome 层 —— 那是启动器场景下的层次，系统统一下色时有意为之。monochrome 层（`drawable/ic_launcher_monochrome.xml`）是另一套分布：三个环 `strokeWidth="3.6"` 全不透明，扫描扇形 `fillColor="#FFFFFF"` + `fillAlpha="0.35"`。两层都有半透明，只是位置不同：
+
+| 层 | 三环 | 扫描扇形 | 射线 / 圆心点 / 其余点 |
+| --- | --- | --- | --- |
+| 前景 `ic_launcher_foreground.xml` | `strokeWidth` 2.4，`strokeAlpha` 0.28 / 0.45 / 0.72 | 渐变 `#0DFFFFFF`→`#7AFFFFFF`（0.05→0.48） | 不透明（绿点 `#34D399` + 白描边，黄点 `#FBBF24`） |
+| 单色 `ic_launcher_monochrome.xml` | `strokeWidth` 3.6，全不透明 | `fillColor="#FFFFFF"` + `fillAlpha="0.35"` | 全不透明纯白（无描边） |
+
+但两层都不能直接当通知小图标：它们是 108 画布的矢量，`3.6/108` 的环描边在 24dp 上只有 `0.8px`，而 `ic_stat_radar` 按真实像素用 `8/128`（`1.5px`）；再加 0.35 的扇形，系统 tint 之后只剩一团灰。通知图标必须在 24dp 上重新算笔画。
 
 通知图标要单独满足三条：
 
@@ -49,9 +70,9 @@ monochrome 层是给 Android 13 主题图标用的，它的环带 `strokeAlpha` 
 
 ## 案例：`setSmallIcon(@mipmap/ic_launcher)`
 
-接入新启动图标时，`PushService.kt` 的 `setSmallIcon` 还指向 `@mipmap/ic_launcher`。旧图标是透明底的 Flutter logo，alpha 剪影还认得出来；新图标是满版渐变底板 + 白色图形，alpha 处处为 1，于是通知栏里出现一个**实心圆角方块**。
+接入新启动图标时，`PushService.kt` 的 `setSmallIcon` 还指向 `@mipmap/ic_launcher`。旧图标是透明底的 Flutter logo，alpha 剪影还认得出来；新图标是满版渐变底板 + 白色图形，48×48 实测不透明像素 80.5%（见第 2 条规则的表），剪影就是整块圆角底板，于是通知栏里出现一个**实心圆角方块**。
 
-这处问题**任何测试都抓不到**：它不报错、不影响构建、`flutter test` 全绿，只有真机弹一条通知、肉眼看通知栏才露馅。发现它靠的是评审时要求「真通知截图」这一步。
+这处问题不报错、不影响构建、`flutter test` 全绿，只有真机弹一条通知、肉眼看通知栏才露馅 —— 现在由 CI 的 `Notification icon` 步骤按第 2 条规则的 60% 判据兜住（`scripts/check-notification-icon.mjs`）。在那之前，发现它靠的是评审时要求「真通知截图」这一步。
 
 改动是新增 `drawable-*/ic_stat_radar.png` 并把 `setSmallIcon` 指向它，同时保持 `PushService` 里前台服务那条 `android.R.drawable.stat_notify_sync` 不动（系统图标，不随品牌变）。
 

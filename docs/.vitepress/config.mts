@@ -70,6 +70,12 @@ export default defineConfig({
           { text: "早期 UI 改造记录", link: "/ui-v2" },
         ],
       },
+      {
+        text: "开发与维护",
+        items: [
+          { text: "Android 图标与通知资源", link: "/android-assets" },
+        ],
+      },
     ],
     socialLinks: [{ icon: "github", link: "https://github.com/ZiChuanLan/freebie-radar" }],
     outline: { label: "本页目录", level: [2, 3] },

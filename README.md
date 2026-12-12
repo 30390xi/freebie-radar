@@ -133,6 +133,7 @@ docker compose logs -f --tail 50
 | [AI 语义审核](docs/ai.md) | 审核口径、误判治理、云端提示词 |
 | [命令行工具](docs/cli.md) | 采集、重分类、补审、诊断 |
 | [登录态站点采集](docs/login-sites.md) | 知乎 / 小红书 / 小黑盒 |
+| [Android 图标与通知资源](docs/android-assets.md) | 启动图标、自适应层、通知小图标的判据 |
 | [公网部署与安全边界](docs/security.md) | 反代、限流、管理域隔离 |
 | [公开站：登录与个人隔离](docs/accounts.md) | OAuth、邀请码、个人 Bot 与 RSS |
 
