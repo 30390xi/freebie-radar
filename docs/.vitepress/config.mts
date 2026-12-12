@@ -74,6 +74,7 @@ export default defineConfig({
         text: "开发与维护",
         items: [
           { text: "Android 图标与通知资源", link: "/android-assets" },
+          { text: "怎么写一条能失败的检查", link: "/checks" },
         ],
       },
     ],
