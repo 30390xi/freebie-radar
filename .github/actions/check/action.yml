@@ -31,3 +31,7 @@ runs:
     - name: Build web
       shell: bash
       run: npx vite build
+
+    - name: i18n coverage
+      shell: bash
+      run: node --no-warnings scripts/i18n-check.mjs
