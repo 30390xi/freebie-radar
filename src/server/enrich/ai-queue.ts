@@ -116,6 +116,7 @@ function applyVerdictToItem(itemId: number, verdict: AiVerdict): AppliedVerdict 
     const effectiveObtain = nextObtain ?? cur?.obtain ?? null;
     const autoKind = resolveKind(verdict.kind, verdict.keep, {
       title: cur?.title ?? "",
+      url: cur?.url ?? null,
       summary: cur?.summary ?? "",
       sourceId: cur?.source_id,
       category: rawCategory,

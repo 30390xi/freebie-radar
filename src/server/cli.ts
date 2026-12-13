@@ -107,6 +107,7 @@ async function main() {
         const aiKeepBool = row.ai_keep === null ? null : row.ai_keep === 1;
         let finalKind = resolveKind(aiKind, aiKeepBool, {
           title: row.title,
+          url: row.url,
           summary: row.summary ?? "",
           sourceId: row.source_id,
           category: finalCategory,

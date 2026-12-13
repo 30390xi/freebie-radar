@@ -276,6 +276,7 @@ if (!v.keep) rejected += 1;
             : null;
         let kind = resolveKind(v.kind, v.keep, {
           title: row.title,
+          url: row.url,
           summary: row.summary ?? "",
           sourceId: row.source_id,
           category,
@@ -455,6 +456,7 @@ export function reclassifyStoredItems(scope: "other" | "all" = "other", options:
     {
       nextKind = resolveKind(nextKind, r.ai_keep === 1 ? true : r.ai_keep === 0 ? false : null, {
         title: r.title,
+        url: r.url,
         summary: r.summary ?? "",
         sourceId: r.source_id,
         category: nextCat,

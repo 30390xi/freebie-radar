@@ -69,6 +69,43 @@ const INFO_SOURCES = new Set([
 ]);
 
 /**
+ * 文章流 host：这些域下抓到的是社区投稿/攻略/晒物，不是领取入口。
+ * 默认 kind 上限为 info —— 除非有明确可领取对象（claim / 赠送 / 兑换码 / 权益）才允许保留原判，
+ * 有可领取对象时 deal 也照旧不拦（那是领取动作，不是纯文章）。
+ * 目前只有一处数据证据：rss-smzdm 最新 100 条里 100 条都是 post.smzdm.com，其中
+ * info 86 / noise 9 / deal 3 / freebie 1 / opensource 1，freebie/deal/opensource 各有误判样本
+ * （回归锚点见 tests/kind-article-host.test.ts）。加新 host 必须有同样的数据证据。
+ */
+const ARTICLE_STREAM_HOSTS = new Set(["post.smzdm.com"]);
+
+/** 文章流 host 判定：只认 url 的 hostname（去 www.），解析失败按不命中处理。 */
+function articleStreamHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 文章流的 kind 上限：没有可领取对象时最高只到 info；noise 永不动。
+ * 幂等且只往下压，可以重复调用：`resolveKind()` 出口调它，无 AI 的 ingest 分支也要单独调它
+ * （`verdict ? resolveKind(...) : e.kind` 里的 `e.kind` 来自 `enrichItem`，不过 `resolveKind`）。
+ */
+export function capKindByHost(kind: ContentKind, input: Parameters<typeof guessKind>[0]): ContentKind {
+  if (kind === "noise") return kind;
+  const host = articleStreamHost(input.url);
+  if (!host || !ARTICLE_STREAM_HOSTS.has(host)) return kind;
+  const ev = readEvidence({
+    ...input,
+    codeCount: (input as { codeCount?: number }).codeCount,
+    authoritativeNews: isAuthoritativeNewsSource(input.sourceId, input.kindHint),
+  });
+  return ev.claim || ev.giveaway || ev.hasCodes || ev.entitlement ? kind : "info";
+}
+
+/**
  * 规则兜底推断内容形态（AI 未审或未返回 kind 时使用）。
  * 原则：硬噪音判 noise；明确开源且无纯白嫖词判 opensource；付费/黑五/特价促销判 deal；
  * 权威时政/国际要闻判 news；经济/股票/科技/深度指南判 info；其余按免费信号落位。
@@ -76,6 +113,7 @@ const INFO_SOURCES = new Set([
 export function guessKind(input: {
   title: string;
   summary?: string;
+  url?: string | null;
   sourceId?: string;
   category?: string | null;
   obtain?: string | null;
@@ -109,7 +147,7 @@ export function guessKind(input: {
   const structural = structuralKind({
     title,
     summary: input.summary,
-    url: (input as { url?: string | null }).url ?? null,
+    url: input.url ?? null,
     sourceId: input.sourceId,
     category: input.category,
     obtain: input.obtain,
@@ -217,8 +255,17 @@ export function alignKindWithCategory(
  * 最终形态。**AI 是基准，规则只做初筛与兜底**：
  * - AI 已给出合法形态且未判噪音 → 直接采用，只有「硬矛盾」才纠正
  * - AI 未给结论（未启用 / 未审 / 返回空）→ 规则兜底：结构化证据优先，其次词法
+ * - 最后统一过「文章流 host 上限」：任何 `resolveKind` 调用路径都不能绕过
  */
 export function resolveKind(
+  aiKind: unknown,
+  aiKeep: boolean | null | undefined,
+  fallbackInput: Parameters<typeof guessKind>[0],
+): ContentKind {
+  return capKindByHost(decideKind(aiKind, aiKeep, fallbackInput), fallbackInput);
+}
+
+function decideKind(
   aiKind: unknown,
   aiKeep: boolean | null | undefined,
   fallbackInput: Parameters<typeof guessKind>[0],

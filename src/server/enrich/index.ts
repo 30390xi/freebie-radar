@@ -5,12 +5,12 @@ import { extractPrice } from "./pricing.ts";
 
 import { OPENSOURCE_HINT, PROMO_HINT } from "./noise.ts";
 import { guessObtain, type ObtainMode } from "./obtain.ts";
-import { guessKind, isContentKind, KIND_LABEL, resolveKind, type ContentKind } from "./kind.ts";
+import { capKindByHost, guessKind, isContentKind, KIND_LABEL, resolveKind, type ContentKind } from "./kind.ts";
 import { CATEGORY_LABEL, isCategory, type Category } from "../../shared/taxonomy.ts";
 import { categoryForSource, type SourceHints } from "../../shared/source-classification.ts";
 import { contentSignals, isSharedResource, QUESTION_TITLE, REVOKED_FREE } from "./evidence.ts";
 
-export { guessKind, isContentKind, KIND_LABEL, resolveKind, type ContentKind };
+export { capKindByHost, guessKind, isContentKind, KIND_LABEL, resolveKind, type ContentKind };
 export type { Category };
 export { CATEGORY_LABEL, isCategory };
 
