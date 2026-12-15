@@ -35,13 +35,14 @@ export type ExternalDone = { providers: number; hits: number; existing: number }
  */
 export function useExternalSearch(
   query: string,
-  opts: { providers?: string[]; skipCache?: boolean } = {},
+  opts: { providers?: string[]; skipCache?: boolean; nonce?: number } = {},
 ): { statuses: ExternalStatus[]; done: ExternalDone | null; error: string | null; running: boolean } {
   const [statuses, setStatuses] = useState<ExternalStatus[]>([]);
   const [done, setDone] = useState<ExternalDone | null>(null);
   const [error, setError] = useState<string | null>(null);
   const providerKey = (opts.providers ?? []).join(",");
   const skipCache = opts.skipCache === true;
+  const nonce = opts.nonce ?? 0;
   const startedAt = useRef(0);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function useExternalSearch(
       es.close();
     };
     return () => es.close();
-  }, [query, providerKey, skipCache]);
+  }, [query, providerKey, skipCache, nonce]);
 
   const finished = done !== null || error !== null;
   return { statuses, done, error, running: Boolean(query.trim()) && !finished };

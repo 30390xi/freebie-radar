@@ -44,6 +44,8 @@ export function SearchPage({
   const [input, setInput] = useState(initialQuery);
   const [submitted, setSubmitted] = useState(initialQuery.trim());
   const [sources, setSources] = useState<string[]>(initialSources);
+  const [skipCache, setSkipCache] = useState(false);
+  const [nonce, setNonce] = useState(0);
   const [providers, setProviders] = useState<ProviderRow[] | null>(null);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -60,17 +62,20 @@ export function SearchPage({
   }, [submitted]);
 
   const enabled = useMemo(() => (providers ?? []).filter((p) => p.enabled), [providers]);
-  const { statuses, done, error, running } = useExternalSearch(submitted, { providers: sources });
+  const { statuses, done, error, running } = useExternalSearch(submitted, { providers: sources, skipCache, nonce });
 
-  function submit(next: string, nextSources: string[] = sources) {
+  function submit(next: string, nextSources: string[] = sources, refresh = false) {
     const word = next.trim();
     setSubmitted(word);
     setInput(word);
+    setSkipCache(refresh);
+    setNonce((n) => n + 1);
     history.replaceState(null, "", searchUrl(location.pathname, location.search, word, nextSources));
   }
 
   function toggleSource(id: string) {
     const next = sources.includes(id) ? sources.filter((s) => s !== id) : [...sources, id];
+    setSkipCache(false);
     setSources(next);
     if (submitted) history.replaceState(null, "", searchUrl(location.pathname, location.search, submitted, next));
   }
@@ -133,6 +138,7 @@ export function SearchPage({
           <button
             type="button"
             onClick={() => {
+              setSkipCache(false);
               setSources([]);
               if (submitted) history.replaceState(null, "", searchUrl(location.pathname, location.search, submitted, []));
             }}
@@ -167,6 +173,9 @@ export function SearchPage({
           <Loader2 size={12} className="animate-spin text-accent" />
           {t("已完成 {n}/{m} 个源", { n: statuses.length, m: Math.max(done?.providers ?? statuses.length, statuses.length) })}
           {total > 0 ? ` · ${t("{n} 条结果", { n: total })}` : ""}
+        </div>
+      ) : null}
+
       {finished && statuses.length ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-ink-200 pt-2 text-[11px] text-ink-400">
           <span>{t("已完成 {n}/{m} 个源", { n: statuses.length, m: done?.providers ?? statuses.length })}</span>
@@ -175,14 +184,11 @@ export function SearchPage({
           {done && done.existing > 0 ? <span className="text-emerald-700">· {t("{n} 条库内已有", { n: done.existing })}</span> : null}
           <button
             type="button"
-            onClick={() => submit(submitted, sources)}
+            onClick={() => submit(submitted, sources, true)}
             className="ml-auto rounded px-1.5 py-0.5 text-ink-500 transition-colors hover:text-accent"
           >
             {t("重新查询")}
           </button>
-        </div>
-      ) : null}
-
         </div>
       ) : null}
 

@@ -3,24 +3,27 @@ import { CheckCheck, ChevronDown, ExternalLink } from "lucide-react";
 import { t } from "../lib/i18n.ts";
 import type { ExternalHit, ExternalStatus } from "../lib/useExternalSearch.ts";
 
-/** 上游自己标的门槛，直译过来但不背书 —— 卡片上照原样展示。 */
-export const TAG_TEXT: Record<string, string> = {
-  NoReq: t("免登录"),
-  Login: t("需登录"),
-  LoginPay: t("需付费"),
-  LoginRep: t("需回复"),
-  SuDrive: t("自建盘"),
-  NoSplDrive: t("不限速盘"),
-  SplDrive: t("限速盘"),
-  MixDrive: t("混合盘"),
-  BTmag: t("BT/磁力"),
-  magic: t("需代理"),
-};
+/** 上游自己标的门槛，直译过来但不背书 —— 按渲染當下語系動態查表並阻絕原型鍵展開。 */
+export function tagText(tag: string): string {
+  switch (tag) {
+    case "NoReq": return t("免登录");
+    case "Login": return t("需登录");
+    case "LoginPay": return t("需付费");
+    case "LoginRep": return t("需回复");
+    case "SuDrive": return t("自建盘");
+    case "NoSplDrive": return t("不限速盘");
+    case "SplDrive": return t("限速盘");
+    case "MixDrive": return t("混合盘");
+    case "BTmag": return t("BT/磁力");
+    case "magic": return t("需代理");
+    default: return tag;
+  }
+}
 
 export function ExternalHitRow({ hit }: { hit: ExternalHit }) {
   const verified = Boolean(hit.existingItemId);
   // 站点与门槛标签用 · 连成一行纯文本：每条都画 chip 时，30 条结果的视觉噪音压过内容本身
-  const meta = [hit.summary, ...(hit.tags ?? []).map((tag) => TAG_TEXT[tag] ?? tag), hit.size].filter(Boolean) as string[];
+  const meta = [hit.summary, ...(hit.tags ?? []).map((tag) => tagText(tag)), hit.size].filter(Boolean) as string[];
   if (verified) meta.push(t("库内已有"));
   return (
     <a

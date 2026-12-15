@@ -40,8 +40,20 @@ export type ExternalEvent =
   | { type: "provider"; value: ProviderStatus }
   | { type: "done"; providers: number; hits: number; existing: number };
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function hashConfig(obj: unknown): string {
-  const s = JSON.stringify(obj, Object.keys((obj ?? {}) as Record<string, unknown>).sort());
+  const s = JSON.stringify(canonicalize(obj ?? {}));
   let h = 5381;
   for (let i = 0; i < s.length; i += 1) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
@@ -151,7 +163,7 @@ export async function searchExternal(
 
   const totalLimit = Math.min(Math.max(opts.limit ?? MAX_HITS, 1), MAX_HITS);
   const perProvider = Math.min(Math.max(Math.ceil(totalLimit / all_.length), 5), 30);
-  const qKey = `${query.toLowerCase()}|${all_.map((p) => p.provider.id + hashConfig(p.config)).join(",")}`;
+  const normalizedQuery = query.toLowerCase();
 
   let hitCount = 0;
   let existingCount = 0;
@@ -160,7 +172,8 @@ export async function searchExternal(
     all_.map(async ({ provider, timeoutMs, config: cfg }) => {
       const started = Date.now();
       let status: ProviderStatus;
-      const cached = opts.skipCache ? null : readCache(provider.id, qKey);
+      const providerQKey = `${normalizedQuery}|${perProvider}|${hashConfig(cfg)}`;
+      const cached = opts.skipCache ? null : readCache(provider.id, providerQKey);
       if (cached) {
         const existing = attachExisting(cached.hits);
         hitCount += cached.hits.length;
@@ -194,7 +207,7 @@ export async function searchExternal(
         });
         const trimmed = hits.slice(0, perProvider);
         const existing = attachExisting(trimmed);
-        writeCache(provider.id, qKey, trimmed);
+        writeCache(provider.id, providerQKey, trimmed);
         hitCount += trimmed.length;
         existingCount += existing;
         status = {
@@ -271,15 +284,20 @@ export function deleteProvider(id: string): boolean {
   return true;
 }
 
+const SECRET_CONFIG_KEY_RE = /^(token|api[_-]?key|secret|password|access[_-]?token|refresh[_-]?token)$/i;
+const SECRET_HEADER_KEY_RE = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token)$/i;
+
 /** 导出时清空凭据：导出的目的是分享源定义，不是分享你的 token。 */
 function scrubSecrets(cfg: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...cfg };
-  if ("token" in out) out.token = "";
+  const out: Record<string, unknown> = { ...cfg };
+  for (const key of Object.keys(out)) {
+    if (SECRET_CONFIG_KEY_RE.test(key)) out[key] = "";
+  }
   const headers = out.headers;
   if (headers && typeof headers === "object" && !Array.isArray(headers)) {
     const clean: Record<string, unknown> = { ...(headers as Record<string, unknown>) };
     for (const key of Object.keys(clean)) {
-      if (/^(authorization|cookie|x-api-key|api-key)$/i.test(key)) clean[key] = "";
+      if (SECRET_HEADER_KEY_RE.test(key)) clean[key] = "";
     }
     out.headers = clean;
   }

@@ -26,11 +26,16 @@ type GenericSpec = {
 };
 
 const MAX_LIMIT = 50;
+const FORBIDDEN_PATH_SEGS = new Set(["__proto__", "prototype", "constructor"]);
+const CTL_RE = /[\u0000-\u001f\u007f]/;
+const UNSAFE_HEADER_NAME_RE = /[\u0000-\u001f\u007f\s:]/;
 
 function dig(obj: unknown, path: string): unknown {
   let cur: unknown = obj;
   for (const seg of path.split(".")) {
+    if (!seg || FORBIDDEN_PATH_SEGS.has(seg)) return undefined;
     if (cur === null || typeof cur !== "object") return undefined;
+    if (!Object.hasOwn(cur, seg)) return undefined;
     cur = (cur as Record<string, unknown>)[seg];
   }
   return cur;
@@ -72,8 +77,9 @@ export function createGenericProvider(row: {
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(spec.headers ?? {})) {
         const name = pickStr(k, 64).toLowerCase();
-        if (!name || name === "host" || name === "content-length") continue;
-        headers[name] = pickStr(v, 2048);
+        const val = pickStr(v, 2048);
+        if (!name || name === "host" || name === "content-length" || UNSAFE_HEADER_NAME_RE.test(name) || CTL_RE.test(val)) continue;
+        headers[name] = val;
       }
       const body = method === "GET" ? undefined : fill(pickStr(spec.body, 4096) || `q=${encodeURIComponent(ctx.query)}`, ctx.query);
       if (body && !headers["content-type"]) headers["content-type"] = "application/x-www-form-urlencoded";
@@ -94,7 +100,7 @@ export function createGenericProvider(row: {
       const map = spec.fieldMap ?? {};
       const perLimit = Math.min(Math.max(Number(spec.limit ?? ctx.limit) || ctx.limit, 1), MAX_LIMIT);
       /** 取字段：支持点路径；含 {…} 时当模板拼接（archive.org/steam/hf 这类没有现成 URL 的接口全靠它）；数组取首项。 */
-      const take = (item: Record<string, unknown>, field: string): unknown => {
+      const take = (item: Record<string, unknown>, field: string, keepArray = false): unknown => {
         const spec2 = pickStr(map[field], 200);
         if (!spec2) return undefined;
         if (spec2.includes("{")) {
@@ -105,7 +111,7 @@ export function createGenericProvider(row: {
           return field === "url" ? glued : pickStr(glued, 400);
         }
         const v = dig(item, spec2);
-        return Array.isArray(v) ? v[0] : v;
+        return !keepArray && Array.isArray(v) ? v[0] : v;
       };
       const out: ExternalHit[] = [];
       const seen = new Set<string>();
@@ -118,7 +124,7 @@ export function createGenericProvider(row: {
         if (!title || !itemUrl || seen.has(itemUrl)) continue;
         seen.add(itemUrl);
         const field = (name: string) => pickStr(take(item, name), 400);
-        const tags = take(item, "tags");
+        const tags = take(item, "tags", true);
         out.push({
           title,
           url: itemUrl,
