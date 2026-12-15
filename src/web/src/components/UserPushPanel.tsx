@@ -56,6 +56,17 @@ export function parseNumericSetting(v: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 const num = parseNumericSetting;
+/** 失焦提交数值设置：空串或非法输入返回 null（不发起保存），避免 Number("") 被存成 0。 */
+export function numericSettingOnBlur(raw: string): number | null {
+  if (raw.trim() === "") return null;
+  const parsed = parseNumericSetting(raw, Number.NaN);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+/** 读取非 2xx 响应的 error 文案；响应体不是 JSON 时回落 null。 */
+export async function readErrorBody(res: Response): Promise<string | null> {
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  return body.error ?? null;
+}
 const str = (v: unknown, fallback: string): string => (typeof v === "string" ? v : fallback);
 const bool = (v: unknown, fallback: boolean): boolean => (typeof v === "boolean" ? v : fallback);
 const REJECTION_LABEL: Record<string, string> = {
@@ -119,8 +130,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
     try {
       const res = await fetch("/api/me/push");
       if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error ?? t("配置加载失败"));
+        throw new Error((await readErrorBody(res)) ?? t("配置加载失败"));
       }
       if (alive.current) {
         const data = (await res.json()) as MePushPayload;
@@ -517,7 +527,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                 max={100}
                 defaultValue={num(s.instantScore, 70)}
                 key={`instant-${num(s.instantScore, 70)}`}
-                onBlur={(e) => void save({ instantScore: Number(e.target.value) })}
+                onBlur={(e) => { const v = numericSettingOnBlur(e.target.value); if (v !== null) void save({ instantScore: v }); }}
                 className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
               />
             </label>
@@ -529,7 +539,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                 max={100}
                 defaultValue={num(s.batchScore, 60)}
                 key={`batch-${num(s.batchScore, 60)}`}
-                onBlur={(e) => void save({ batchScore: Number(e.target.value) })}
+                onBlur={(e) => { const v = numericSettingOnBlur(e.target.value); if (v !== null) void save({ batchScore: v }); }}
                 className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
               />
             </label>
@@ -546,7 +556,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
               max={payload.caps.maxPerHour}
               defaultValue={num(s.maxPerHour, 24)}
               key={`hourly-${num(s.maxPerHour, 24)}`}
-              onBlur={(e) => void save({ maxPerHour: Number(e.target.value) })}
+              onBlur={(e) => { const v = numericSettingOnBlur(e.target.value); if (v !== null) void save({ maxPerHour: v }); }}
               className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
             />
             <span className="mt-1 block text-[11px] text-ink-500">{t("站点上限 {n} 条/小时", { n: payload.caps.maxPerHour })}</span>

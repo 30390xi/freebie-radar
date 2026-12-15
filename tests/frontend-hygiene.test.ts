@@ -83,7 +83,104 @@ test("theme：initTheme() 重复调用幂等，不累积重复 matchMedia 监听
   }
 });
 
-test("UserPushPanel：parseNumericSetting 不将 null/空串/布尔误转 0，且 !res.ok 读取 JSON 防非 JSON 响应", async () => {
+test("i18n：中文分支原样返回中文并替换占位符", async () => {
+  const i18n = (await tsImport("../src/web/src/lib/i18n.ts?b8=zh", import.meta.url)) as typeof import("../src/web/src/lib/i18n.ts");
+  assert.equal(i18n.getLang(), "zh");
+  assert.equal(i18n.t("真福利精选"), "真福利精选");
+  assert.equal(i18n.t("上限 {n} 条/小时", { n: 24 }), "上限 24 条/小时");
+  assert.equal(i18n.t("值={x} 未给={missing}", { x: 0 }), "值=0 未给={missing}");
+});
+
+test("clock：visibilitychange 回到前台立即刷新，退订归零后移除监听", async () => {
+  const docListeners = new Set<() => void>();
+  const doc = {
+    visibilityState: "hidden",
+    addEventListener: (ev: string, cb: () => void) => { if (ev === "visibilitychange") docListeners.add(cb); },
+    removeEventListener: (ev: string, cb: () => void) => { if (ev === "visibilitychange") docListeners.delete(cb); },
+  };
+  const restore = stubGlobals({ document: doc });
+  const origNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  let unsub: (() => void) | null = null;
+  try {
+    const clock = (await tsImport("../src/web/src/lib/clock.ts?b8=vis", import.meta.url)) as typeof import("../src/web/src/lib/clock.ts");
+    fakeNow += 1_000;
+    unsub = clock.subscribeClock(() => {});
+    assert.equal(clock.getNowSnapshot(), fakeNow);
+    assert.equal(docListeners.size, 1);
+
+    // 后台停留 90s 定时器未触发；切回可见时应立刻补一次
+    fakeNow += 90_000;
+    doc.visibilityState = "visible";
+    for (const cb of docListeners) cb();
+    assert.equal(clock.getNowSnapshot(), fakeNow);
+
+    // 不可见时不刷新
+    fakeNow += 30_000;
+    doc.visibilityState = "hidden";
+    for (const cb of docListeners) cb();
+    assert.equal(clock.getNowSnapshot(), fakeNow - 30_000);
+
+    unsub();
+    unsub = null;
+    assert.equal(docListeners.size, 0);
+  } finally {
+    if (unsub) unsub();
+    Date.now = origNow;
+    restore();
+  }
+});
+
+test("theme：change 回调只在 system 模式响应系统主题变化", async () => {
+  const mediaListeners: Array<() => void> = [];
+  const store = new Map<string, string>([["radar_theme", "system"]]);
+  let matches = false;
+  const root = { dataset: {} as Record<string, string>, style: { colorScheme: "" } };
+  const restore = stubGlobals({
+    localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
+    document: { documentElement: root, querySelector: () => null },
+    window: {
+      matchMedia: () => ({
+        get matches() { return matches; },
+        addEventListener: (ev: string, cb: () => void) => { if (ev === "change") mediaListeners.push(cb); },
+      }),
+    },
+  });
+  try {
+    const theme = (await tsImport("../src/web/src/lib/theme.ts?b8=change", import.meta.url)) as typeof import("../src/web/src/lib/theme.ts");
+    theme.initTheme();
+    assert.equal(mediaListeners.length, 1);
+    assert.equal(theme.getCurrentTheme(), "light");
+
+    let notified = 0;
+    const unsub = theme.subscribeTheme(() => { notified += 1; });
+    try {
+      matches = true;
+      for (const cb of mediaListeners) cb();
+      assert.equal(theme.getCurrentTheme(), "dark");
+      assert.equal(root.dataset.theme, "dark");
+      assert.equal(notified, 1);
+
+      // 手动 light 模式：系统变化不再覆盖
+      store.set("radar_theme", "light");
+      matches = false;
+      theme.initTheme();
+      assert.equal(theme.getCurrentTheme(), "light");
+      matches = true;
+      for (const cb of mediaListeners) cb();
+      assert.equal(theme.getCurrentTheme(), "light");
+      assert.equal(root.dataset.theme, "light");
+      assert.equal(notified, 1);
+    } finally {
+      unsub();
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("UserPushPanel：parseNumericSetting 不将 null/空串/布尔误转 0", async () => {
   const mod = (await tsImport("../src/web/src/components/UserPushPanel.tsx?b8=num", import.meta.url)) as typeof import("../src/web/src/components/UserPushPanel.tsx");
   assert.equal(mod.parseNumericSetting(null, 60), 60);
   assert.equal(mod.parseNumericSetting(undefined, 60), 60);
@@ -93,8 +190,34 @@ test("UserPushPanel：parseNumericSetting 不将 null/空串/布尔误转 0，�
   assert.equal(mod.parseNumericSetting(0, 60), 0);
   assert.equal(mod.parseNumericSetting("45", 60), 45);
   assert.equal(mod.parseNumericSetting(Number.NaN, 60), 60);
+});
 
+test("UserPushPanel：onBlur 空值/非法输入不保存，有效值才提交", async () => {
+  const mod = (await tsImport("../src/web/src/components/UserPushPanel.tsx?b8=onblur", import.meta.url)) as typeof import("../src/web/src/components/UserPushPanel.tsx");
+  assert.equal(mod.numericSettingOnBlur(""), null);
+  assert.equal(mod.numericSettingOnBlur("   "), null);
+  assert.equal(mod.numericSettingOnBlur("abc"), null);
+  assert.equal(mod.numericSettingOnBlur("NaN"), null);
+  assert.equal(mod.numericSettingOnBlur("Infinity"), null);
+  assert.equal(mod.numericSettingOnBlur("0"), 0);
+  assert.equal(mod.numericSettingOnBlur("45"), 45);
+  assert.equal(mod.numericSettingOnBlur(" 12 "), 12);
+
+  // 三个数值输入（instantScore/batchScore/maxPerHour）的 onBlur 必须走 numericSettingOnBlur，
+  // 退回 Number(e.target.value) 会把清空的输入存成 0。
   const src = readFileSync(resolve(import.meta.dirname, "../src/web/src/components/UserPushPanel.tsx"), "utf8");
-  const loadBlock = src.slice(src.indexOf('fetch("/api/me/push")'), src.indexOf('fetch("/api/me/push")') + 400);
-  assert.match(loadBlock, /res\.json\(\)\.catch\(/);
+  const numericBlurs = src.split("\n").filter((line) => /onBlur=.*\b(instantScore|batchScore|maxPerHour)\b/.test(line));
+  assert.equal(numericBlurs.length, 3);
+  for (const line of numericBlurs) {
+    assert.match(line, /numericSettingOnBlur\(e\.target\.value\)/);
+    assert.doesNotMatch(line, /Number\(e\.target\.value\)/);
+  }
+});
+
+test("UserPushPanel：readErrorBody 在非 JSON 错误响应下回落 null，不抛异常", async () => {
+  const mod = (await tsImport("../src/web/src/components/UserPushPanel.tsx?b8=errbody", import.meta.url)) as typeof import("../src/web/src/components/UserPushPanel.tsx");
+  const nonJson = { json: async () => { throw new SyntaxError("Unexpected token <"); } } as unknown as Response;
+  assert.equal(await mod.readErrorBody(nonJson), null);
+  const json = { json: async () => ({ error: "配置加载失败" }) } as unknown as Response;
+  assert.equal(await mod.readErrorBody(json), "配置加载失败");
 });
