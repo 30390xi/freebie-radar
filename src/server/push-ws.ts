@@ -255,6 +255,7 @@ export function broadcastToUser(userId: number, message: PushWsMessage): number 
 /** 内存去重窗口：1 小时或最近 100 条，先到先得（个人规则与全站规则撞同一条时以先到的为准）。 */
 const RECENT_TTL_MS = 60 * 60_000;
 const RECENT_MAX = 100;
+const MAX_RECENT_USERS = 2000;
 const recent = new Map<number, Map<number, number>>();
 
 function alreadyBroadcast(userId: number, itemId: number, now: number): boolean {
@@ -284,6 +285,17 @@ function rememberBroadcast(userId: number, itemId: number, now: number): void {
     const oldest = seen.keys().next();
     if (oldest.done) break;
     seen.delete(oldest.value);
+  }
+  if (recent.size > MAX_RECENT_USERS) {
+    for (const [uid, map] of recent) {
+      for (const [id, at] of map) if (now - at > RECENT_TTL_MS) map.delete(id);
+      if (map.size === 0) recent.delete(uid);
+    }
+    while (recent.size > MAX_RECENT_USERS) {
+      const oldestUser = recent.keys().next();
+      if (oldestUser.done) break;
+      recent.delete(oldestUser.value);
+    }
   }
 }
 

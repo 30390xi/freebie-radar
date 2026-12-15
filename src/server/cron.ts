@@ -15,18 +15,29 @@ export function matchCron(expr: string, date: Date, utc = false): boolean {
 }
 
 export function matchField(field: string, value: number, min: number, max: number): boolean {
-  for (const chunk of field.split(",")) {
+  if (!field.trim()) return false;
+  const chunks = field.split(",");
+  // 預檢所有片段：含空片段、多斜線或非法範圍一律視為無效表達式
+  for (const chunk of chunks) {
+    if (!chunk.trim()) return false;
+    const slashParts = chunk.split("/");
+    if (slashParts.length > 2) return false;
+  }
+  for (const chunk of chunks) {
     const [rangePart, stepPart] = chunk.split("/");
-    const step = stepPart ? Number(stepPart) : 1;
-    if (!Number.isFinite(step) || step <= 0) return false;
+    const step = stepPart !== undefined ? Number(stepPart) : 1;
+    if (stepPart !== undefined && !stepPart.trim()) return false;
+    if (!Number.isInteger(step) || step <= 0) return false;
     let start = min;
     let end = max;
-    if (rangePart && rangePart !== "*") {
-      const [a, b] = rangePart.split("-");
+    if (rangePart !== "*") {
+      const dashParts = rangePart!.split("-");
+      if (dashParts.length > 2 || dashParts.some((p) => !p.trim())) return false;
+      const [a, b] = dashParts;
       start = Number(a);
-      end = b === undefined ? (stepPart ? max : start) : Number(b);
+      end = b === undefined ? (stepPart !== undefined ? max : start) : Number(b);
     }
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start > end || start < min || end > max) return false;
     if (value < start || value > end) continue;
     if ((value - start) % step === 0) return true;
   }
@@ -59,6 +70,7 @@ export function startIntervalScheduler(task: {
   log?: (m: string) => void;
   tickMs?: number;
 } = {}): void {
+  if (intervalTimer) return;
   const log = task.log ?? ((m: string) => console.log(m));
   const tickMs = task.tickMs ?? 30_000;
   let busy = false;

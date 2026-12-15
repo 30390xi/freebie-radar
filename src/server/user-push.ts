@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret, maskBotToken } from "./crypto.ts";
 import { detectTelegramChatIds, isPermanentTelegramError, sendTelegramWith, type DetectedChat } from "./telegram.ts";
 import {
   DEFAULT_SETTINGS,
+  MAX_MESSAGE_CHARS,
   canEnterBatch,
   checkPushFilter,
   decide,
@@ -16,6 +17,8 @@ import {
   planInstant,
   normalizeSettings,
   sourceLabel,
+  splitBatchIntoSegments,
+  type BatchSegmentItem,
   type ForcedSettingsKey,
   type PushRoute,
   type PushSettings,
@@ -578,7 +581,10 @@ async function sendToUser(user: ActiveUser, text: string): Promise<void> {
       disable ? 1 : 0,
       user.userId,
     );
-    if (disable) console.warn(`[user-push] 用户 ${user.userId} 连续 ${fails} 次发送失败，已自动停用个人推送`);
+    if (disable) {
+      invalidatePersonalPushUserCache();
+      console.warn(`[user-push] 用户 ${user.userId} 连续 ${fails} 次发送失败，已自动停用个人推送`);
+    }
     throw err;
   }
 }
@@ -708,6 +714,9 @@ async function dispatchForUser(user: ActiveUser, sourceId: string, fresh: FreshI
       sent += 1;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (isPermanentTelegramError(err)) {
+        run("UPDATE user_push_deliveries SET status = 'failed' WHERE user_id = ? AND item_id = ?", user.userId, it.id);
+      }
       logUserPush(user.userId, "instant", [it.id], text, false, msg, reason);
       break;
     }
@@ -880,32 +889,39 @@ async function deliverClaimedUserBatch(
   if (!picked.length) return 0;
 
   const header = picked[0]!.route?.header ?? s.customHeader ?? "📦 资源雷达 · 攒批汇总";
-  const lines: string[] = [`${header}（${picked.length} 条）`];
-  picked.forEach((p, i) => {
-    lines.push("");
-    lines.push(...itemBlock(p.row.source_id, p.item, s, i + 1, p.subHits));
-  });
-  const text = lines.join("\n");
+  const batchTitle = `${header}（${picked.length} 条）`;
+  const rendered: BatchSegmentItem[] = picked.map((p, i) => ({
+    id: p.deliveryId,
+    text: itemBlock(p.row.source_id, p.item, s, i + 1, p.subHits).join("\n"),
+  }));
+  // 与全站 push.ts 共用切段逻辑：仅一段时与旧文本逐字节一致；超 4000 字按条目边界拆段，避免撞 Telegram 400
+  const segments = splitBatchIntoSegments(batchTitle, rendered, MAX_MESSAGE_CHARS);
+  const pickedByDeliveryId = new Map(picked.map((p) => [p.deliveryId, p]));
 
-  try {
-    await sendToUser(user, text);
-    // 成功：markSent 顺带更新 last_pushed_at；认领记录由 flushOneUser 的 finally 统一释放
-    markSent(user.userId, picked.map((p) => p.item.id));
-    logUserPush(user.userId, "batch", picked.map((p) => p.item.id), text, true, null, null);
-    for (const p of picked) broadcastPersonalPushSafely(user.userId, p.item);
-    run("UPDATE user_push_configs SET last_flush_at = ? WHERE user_id = ?", new Date().toISOString(), user.userId);
-    console.log(`[user-push] 用户 ${user.userId} 攒批推送 ${picked.length} 条`);
-    return picked.length;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logUserPush(user.userId, "batch", picked.map((p) => p.item.id), text, false, msg, null);
-    // 4xx（bot 被踢 / chat_id 错 / 文本超限）退多少轮都一样，直接 failed；
-    // 网络与 5xx 退回 queued，下一轮继续试（沿用这里「失败就留着」的语义）。
-    const permanent = isPermanentTelegramError(err);
-    settleDeliveries(picked.map((p) => p.deliveryId), permanent ? "failed" : "queued");
-    if (permanent) console.warn(`[user-push] 用户 ${user.userId} 命中永久失败（4xx，不再重试）: ${msg}`);
-    return 0;
+  let sentCount = 0;
+  for (const segment of segments) {
+    const segPicked = segment.itemIds.map((id) => pickedByDeliveryId.get(id)!);
+    const segItemIds = segPicked.map((p) => p.item.id);
+    const segDeliveryIds = segPicked.map((p) => p.deliveryId);
+    try {
+      await sendToUser(user, segment.text);
+      markSent(user.userId, segItemIds);
+      logUserPush(user.userId, "batch", segItemIds, segment.text, true, null, null);
+      for (const p of segPicked) broadcastPersonalPushSafely(user.userId, p.item);
+      sentCount += segPicked.length;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logUserPush(user.userId, "batch", segItemIds, segment.text, false, msg, null);
+      const permanent = isPermanentTelegramError(err);
+      settleDeliveries(segDeliveryIds, permanent ? "failed" : "queued");
+      if (permanent) console.warn(`[user-push] 用户 ${user.userId} 命中永久失败（4xx，不再重试）: ${msg}`);
+    }
   }
+  if (sentCount > 0) {
+    run("UPDATE user_push_configs SET last_flush_at = ? WHERE user_id = ?", new Date().toISOString(), user.userId);
+    console.log(`[user-push] 用户 ${user.userId} 攒批推送 ${sentCount} 条${segments.length > 1 ? `（分 ${segments.length} 段）` : ""}`);
+  }
+  return sentCount;
 }
 
 /* ------------------------------------------------------------------ *

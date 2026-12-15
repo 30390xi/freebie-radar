@@ -214,7 +214,12 @@ function emptyProfile(): PreferenceProfile {
 
 type CacheEntry = { revision: string; at: number; profile: PreferenceProfile };
 
+const MAX_CACHE_ENTRIES = 1000;
 const cache = new Map<string, CacheEntry>();
+
+export function personalizeCacheSizeForTests(): number {
+  return cache.size;
+}
 
 function buildCacheKey(userId: number, allowDigestFallback: boolean): string {
   return JSON.stringify([userId, allowDigestFallback] satisfies [number, boolean]);
@@ -244,7 +249,18 @@ export function buildPreferenceProfile(
   const hit = cache.get(key);
   if (hit && hit.revision === revision && Date.now() - hit.at < CACHE_TTL_MS) return hit.profile;
   const profile = computePreferenceProfile(userId, now, allowDigestFallback);
-  cache.set(key, { revision, at: Date.now(), profile });
+  const storedAt = Date.now();
+  cache.set(key, { revision, at: storedAt, profile });
+  if (cache.size > MAX_CACHE_ENTRIES) {
+    for (const [k, entry] of cache) {
+      if (storedAt - entry.at >= CACHE_TTL_MS) cache.delete(k);
+    }
+    while (cache.size > MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+    }
+  }
   return profile;
 }
 
