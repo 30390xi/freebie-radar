@@ -195,4 +195,5 @@ export const EN_AI: Record<string, string> = {
   "没有匹配的样本": "No matching samples",
   "还没有判定记录": "No verdicts yet",
   "订阅与屏蔽": "Subscriptions & blocks",
+  "实时同步中断，进度已暂停更新": "Live sync interrupted, progress paused",
 };

@@ -140,13 +140,19 @@ export async function findSemanticDuplicatesWithAi(
       { signal: ac.signal, fetchImpl, errorLabel: "AI 去重", errorPreviewLength: 100 },
     );
     const jsonText = /\[[\s\S]*\]/.exec(content)?.[0];
-    if (!jsonText) return out;
+    if (!jsonText) {
+      noteDegraded("AI 去重未返回 JSON 数组");
+      return out;
+    }
     const arr = JSON.parse(jsonText) as Array<{
       index?: unknown;
       duplicateOfId?: unknown;
       reason?: unknown;
     }>;
-    if (!Array.isArray(arr)) return out;
+    if (!Array.isArray(arr)) {
+      noteDegraded("AI 去重返回结果不是数组");
+      return out;
+    }
 
     for (const row of arr) {
       const idx = typeof row?.index === "number" ? row.index : -1;

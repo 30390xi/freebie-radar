@@ -24,6 +24,21 @@ import {
   type AiSettings,
 } from "./enrich/ai-settings.ts";
 
+let backfillRunning = false;
+export function isBackfillRunning(): boolean {
+  return backfillRunning;
+}
+
+type HeavyStatsCache = {
+  atMs: number;
+  data: Omit<ReturnType<typeof computeAiStats>, "queue" | "telemetry">;
+};
+const LIVE_STATS_TTL_MS = 2_500;
+let liveStatsCache: HeavyStatsCache | null = null;
+export function invalidateAiStatsCache(): void {
+  liveStatsCache = null;
+}
+
 function updateAi(
   id: number,
   ai: string,
@@ -50,10 +65,10 @@ function updateAi(
     isFree ? 1 : 0,
     id,
   );
+  liveStatsCache = null;
 }
 
-/** AI 判定统计：总体分布 + 分类分布 + 队列状态 + 执行遥测 + 最近样本。 */
-export function aiStats() {
+function computeAiStats() {
   const totals = get<{ kept: number; rejected: number }>(
     `SELECT
        SUM(CASE WHEN ai_keep = 1 THEN 1 ELSE 0 END) AS kept,
@@ -129,6 +144,23 @@ export function aiStats() {
   };
 }
 
+/** AI 判定统计：总体分布 + 分类分布 + 队列状态 + 执行遥测 + 最近样本。live 轮询期间对重查询做 2.5s 节流避免 750ms 同步阻塞主循环。 */
+export function aiStats(options?: { live?: boolean }) {
+  const telemetry = getAiTelemetry();
+  const queue = aiQueueStats();
+  if (options?.live && telemetry.active.length > 0 && liveStatsCache && Date.now() - liveStatsCache.atMs < LIVE_STATS_TTL_MS) {
+    return { ...liveStatsCache.data, queue, telemetry };
+  }
+  const full = computeAiStats();
+  if (options?.live && telemetry.active.length > 0) {
+    const { queue: _q, telemetry: _t, ...heavy } = full;
+    liveStatsCache = { atMs: Date.now(), data: heavy };
+  } else {
+    liveStatsCache = null;
+  }
+  return { ...full, queue, telemetry };
+}
+
 export type BackfillMode = "pending" | "recent" | "rejected";
 
 /**
@@ -140,10 +172,31 @@ export type BackfillMode = "pending" | "recent" | "rejected";
 export async function backfillAi(
   limit = 200,
   mode: BackfillMode = "pending",
-): Promise<{ reviewed: number; rejected: number; skippedBlocked: number; scanned: number; mode: BackfillMode; error?: string }> {
+): Promise<{
+  reviewed: number;
+  rejected: number;
+  skippedBlocked: number;
+  scanned: number;
+  mode: BackfillMode;
+  alreadyRunning?: boolean;
+  error?: string;
+}> {
+  if (backfillRunning) {
+    return {
+      reviewed: 0,
+      rejected: 0,
+      skippedBlocked: 0,
+      scanned: 0,
+      mode,
+      alreadyRunning: true,
+      error: "历史库补审正在进行中",
+    };
+  }
   const s = getAiSettings();
   if (!aiReady(s)) return { reviewed: 0, rejected: 0, skippedBlocked: 0, scanned: 0, mode, error: "AI 未启用或未配置" };
 
+  backfillRunning = true;
+  try {
   const safeLimit = Math.min(Math.max(Math.round(limit), 1), 2000);
   const scanLimit = Math.min(safeLimit * 4, 4000);
   const whereExtra =
@@ -348,6 +401,10 @@ if (!v.keep) rejected += 1;
   }
 
   return { reviewed, rejected, skippedBlocked, scanned: rows.length, mode };
+  } finally {
+    backfillRunning = false;
+    liveStatsCache = null;
+  }
 }
 
 /**

@@ -322,6 +322,7 @@ export async function reviewFreshNow(items: AiQueueJob[]): Promise<Map<number, A
         dropped += 1;
       }
     }
+    finishAiJob(jobId);
     if (keptIds.length) {
       try {
         await dedupeKeptItemsWithAi(keptIds);
@@ -329,7 +330,6 @@ export async function reviewFreshNow(items: AiQueueJob[]): Promise<Map<number, A
         console.log("[ai-queue] 语义去重失败:", err instanceof Error ? err.message : String(err));
       }
     }
-    finishAiJob(jobId);
   } catch (err) {
     finishAiJob(jobId, { error: err instanceof Error ? err.message : String(err) });
   }

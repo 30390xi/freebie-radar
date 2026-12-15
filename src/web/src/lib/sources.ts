@@ -111,11 +111,11 @@ export function groupOfSource(s: Source): SourceGroupKey {
   return "deals";
 }
 
-export function timeAgo(iso: string | null | undefined): string {
+export function timeAgo(iso: string | null | undefined, nowMs = Date.now()): string {
   if (!iso) return "—";
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return "—";
-  const diff = Date.now() - ms;
+  const diff = nowMs - ms;
   // 未来时间戳（Epic「即将免费」把开卖时间写进 published_at）不能算成「刚刚」，
   // 否则列表会永远停在刚打开的那一刻。
   if (diff < 0) {

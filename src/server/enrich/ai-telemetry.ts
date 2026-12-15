@@ -30,6 +30,10 @@ export type AiActiveJob = {
   totalBatches: number;
   completedBatches: number;
   startedAt: string;
+  /** 伺服器單調計算的已執行毫秒數，避免瀏覽器與伺服器時鐘偏移導致假計時 */
+  elapsedMs: number;
+  /** 最近一次啟動或批次進度更新的 ISO 時間 */
+  lastActivityAt: string;
   recentEvents: AiLiveEvent[];
 };
 
@@ -51,14 +55,17 @@ export type AiRunRecord = {
   error?: string;
 };
 
-type InternalJob = AiActiveJob & {
+type InternalJob = Omit<AiActiveJob, "elapsedMs"> & {
   startedMs: number;
+  lastActivityMs: number;
   ttfbSum: number;
   ttfbCount: number;
 };
 
 const MAX_HISTORY = 25;
 const MAX_EVENTS = 8;
+/** 活躍任務超過 10 分鐘無任何批次進展視為僵屍任務並自動收割，避免前端永遠顯示 4000s+ */
+export const STALE_ACTIVE_IDLE_MS = 10 * 60_000;
 const active = new Map<string, InternalJob>();
 const history: AiRunRecord[] = [];
 let seq = 0;
@@ -72,7 +79,9 @@ export function startAiJob(opts: {
   totalBatches: number;
 }): string {
   seq += 1;
-  const id = `ai-${Date.now()}-${seq}`;
+  const now = Date.now();
+  const iso = new Date(now).toISOString();
+  const id = `ai-${now}-${seq}`;
   active.set(id, {
     id,
     stage: opts.stage,
@@ -86,8 +95,10 @@ export function startAiJob(opts: {
     failed: 0,
     totalBatches: Math.max(1, opts.totalBatches),
     completedBatches: 0,
-    startedAt: new Date().toISOString(),
-    startedMs: Date.now(),
+    startedAt: iso,
+    lastActivityAt: iso,
+    startedMs: now,
+    lastActivityMs: now,
     ttfbSum: 0,
     ttfbCount: 0,
     recentEvents: [],
@@ -107,6 +118,9 @@ export function recordAiBatch(
 ): void {
   const job = active.get(jobId);
   if (!job) return;
+  const now = Date.now();
+  job.lastActivityMs = now;
+  job.lastActivityAt = new Date(now).toISOString();
   job.completedBatches += 1;
   const kept = opts.kept ?? 0;
   const rejected = opts.rejected ?? 0;
@@ -126,11 +140,12 @@ export function recordAiBatch(
 
 export function finishAiJob(
   jobId: string,
-  extra?: { skippedBlocked?: number; error?: string },
+  extra?: { skippedBlocked?: number; error?: string; nowMs?: number },
 ): void {
   const job = active.get(jobId);
   if (!job) return;
   active.delete(jobId);
+  const now = extra?.nowMs ?? Date.now();
   const record: AiRunRecord = {
     id: job.id,
     stage: job.stage,
@@ -143,20 +158,41 @@ export function finishAiJob(
     rejected: job.rejected,
     skippedBlocked: extra?.skippedBlocked,
     failed: job.failed,
-    durationMs: Math.max(0, Date.now() - job.startedMs),
+    durationMs: Math.max(0, now - job.startedMs),
     ttfbAvgMs: job.ttfbCount > 0 ? Math.round(job.ttfbSum / job.ttfbCount) : null,
-    finishedAt: new Date().toISOString(),
+    finishedAt: new Date(now).toISOString(),
     error: extra?.error,
   };
   history.unshift(record);
   if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
 }
 
-export function getAiTelemetry(): { active: AiActiveJob[]; history: AiRunRecord[] } {
+/** 清理長時間無批次進展的僵屍活躍任務，移入歷史流水並標註超時錯誤。 */
+export function reapStaleAiJobs(nowMs = Date.now(), idleLimitMs = STALE_ACTIVE_IDLE_MS): number {
+  let reaped = 0;
+  for (const [id, job] of active) {
+    if (nowMs - job.lastActivityMs >= idleLimitMs) {
+      finishAiJob(id, { error: "任务长时间无进展，已自动超时结束", nowMs });
+      reaped += 1;
+    }
+  }
+  return reaped;
+}
+
+export function getAiTelemetry(nowMs = Date.now()): {
+  serverNow: string;
+  active: AiActiveJob[];
+  history: AiRunRecord[];
+} {
+  reapStaleAiJobs(nowMs);
   const activeList: AiActiveJob[] = [...active.values()].map(
-    ({ startedMs: _ms, ttfbSum: _s, ttfbCount: _c, ...rest }) => rest,
+    ({ startedMs, lastActivityMs: _lm, ttfbSum: _s, ttfbCount: _c, ...rest }) => ({
+      ...rest,
+      elapsedMs: Math.max(0, nowMs - startedMs),
+    }),
   );
   return {
+    serverNow: new Date(nowMs).toISOString(),
     active: activeList,
     history: [...history],
   };

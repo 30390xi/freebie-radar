@@ -2894,7 +2894,7 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
   });
 
   app.get("/api/ai/live", (c) => {
-    return c.json({ stats: aiStats() });
+    return c.json({ stats: aiStats({ live: true }) });
   });
   app.patch("/api/ai", async (c) => {
     const body = (await c.req.json().catch(() => null)) as (Partial<AiSettings> & { reviewBeforePush?: boolean }) | null;
@@ -2932,7 +2932,9 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     const limit = Math.min(Math.max(Number(body.limit ?? 200), 1), 2000);
     const mode: BackfillMode =
       body.mode === "recent" || body.mode === "rejected" ? body.mode : "pending";
-    return c.json(await backfillAi(limit, mode));
+    const result = await backfillAi(limit, mode);
+    if (result.alreadyRunning) return c.json(result, 409);
+    return c.json(result);
   });
 
   app.post("/api/ai/reclassify", async (c) => {

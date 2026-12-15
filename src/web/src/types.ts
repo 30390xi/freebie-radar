@@ -313,6 +313,8 @@ export type AiActiveJob = {
   totalBatches: number;
   completedBatches: number;
   startedAt: string;
+  elapsedMs?: number;
+  lastActivityAt?: string;
   recentEvents: AiLiveEvent[];
 };
 
@@ -335,6 +337,7 @@ export type AiRunRecord = {
 };
 
 export type AiTelemetry = {
+  serverNow?: string;
   active: AiActiveJob[];
   history: AiRunRecord[];
 };
