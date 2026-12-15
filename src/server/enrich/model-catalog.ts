@@ -265,6 +265,36 @@ async function readBounded(response: Response, url: string): Promise<string> {
   return new TextDecoder().decode(body);
 }
 
+const METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "metadata", "metadata.tencentyun.com"]);
+const METADATA_IPV4 = new Set(["169.254.169.254", "169.254.170.2", "169.254.0.23", "100.100.100.200", "192.0.0.192"]);
+
+function isCloudMetadataIpv4(v4: string): boolean {
+  if (METADATA_IPV4.has(v4)) return true;
+  return isIP(v4) === 4 && v4.startsWith("169.254.");
+}
+
+function isCloudMetadataAddress(address: string): boolean {
+  const lower = address.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (isCloudMetadataIpv4(lower)) return true;
+  if (lower.startsWith("::ffff:")) {
+    const v4 = lower.slice(7);
+    if (isCloudMetadataIpv4(v4)) return true;
+    const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v4);
+    if (hexMatch) {
+      const hi = Number.parseInt(hexMatch[1]!, 16);
+      const lo = Number.parseInt(hexMatch[2]!, 16);
+      const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      if (isCloudMetadataIpv4(dotted)) return true;
+    }
+  }
+  return lower === "fd00:ec2::254";
+}
+
+function isCloudMetadataHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  return METADATA_HOSTS.has(clean) || isCloudMetadataAddress(clean);
+}
+
 /** 端点地址的放行规则：与 webhook 一致，公开站默认禁止打到本机/内网/保留地址。 */
 function allowPrivateTarget(): boolean {
   return !isPublicSite && config.webhookAllowPrivate;
@@ -276,6 +306,9 @@ function allowPrivateTarget(): boolean {
  */
 async function pinOf(url: URL, resolver: typeof lookup, privateOk: boolean): Promise<ResolvedAddress[]> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (isCloudMetadataHost(host)) {
+    throw new ModelDiscoveryError("端点不允许指向云端元数据地址");
+  }
   const family = isIP(host);
   if (family) return [{ address: host, family }];
   let found: ResolvedAddress[];
@@ -285,6 +318,9 @@ async function pinOf(url: URL, resolver: typeof lookup, privateOk: boolean): Pro
     throw new ModelDiscoveryError(`无法解析端点域名：${host}`, { cause: err });
   }
   if (!found.length) throw new ModelDiscoveryError(`无法解析端点域名：${host}`);
+  if (found.some((a) => isCloudMetadataAddress(a.address))) {
+    throw new ModelDiscoveryError("端点不允许指向云端元数据地址");
+  }
   if (!privateOk && found.some((a) => !isPublicAddress(a.address))) {
     throw new ModelDiscoveryError("端点不允许指向本机、内网或保留地址");
   }
@@ -359,7 +395,11 @@ async function validateTarget(raw: string, resolver: typeof lookup): Promise<Val
   // `WEBHOOK_ALLOW_PRIVATE=1` 只放宽「保留/内网 IP」这一条，scheme 与凭据校验照旧；
   // 与 webhook.ts 的放行口径一致（那边同样整体跳过 host 拦截）。
   const allowPrivate = allowPrivateTarget();
-  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  // 云端元数据地址（IMDS）永不放行，即使显式开启 WEBHOOK_ALLOW_PRIVATE=1
+  if (isCloudMetadataHost(host)) {
+    throw new ModelDiscoveryError("端点不允许指向云端元数据地址");
+  }
   if (allowPrivate) {
     // 放行私网时也要解析出地址来钉住 socket —— 不解析就等于放弃 pinning。
     return { url, pinned: await pinOf(url, resolver, true) };

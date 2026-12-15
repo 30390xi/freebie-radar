@@ -12,7 +12,7 @@
 const SECRET_PATH = /\/rss\/u\/[^?\s\u001b]+/g;
 
 /** 查询参数名必须完全匹配（`?mytoken=`、`&x_token=` 不动），大小写不敏感 */
-const SECRET_QUERY = /([?&](?:token|invite|code|state)=)[^&\s\u001b]+/gi;
+const SECRET_QUERY = /([?&](?:token|invite|code|state|challenge|verifier|secret|password|api_key|apikey)=)[^&\s\u001b]+/gi;
 
 export function redactLogLine(line: string): string {
   return line.replace(SECRET_PATH, "/rss/u/[redacted]").replace(SECRET_QUERY, "$1***");

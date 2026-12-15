@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { config } from "./config.ts";
 
+export const MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024;
+
 export type FetchOptions = {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
   redirect?: RequestRedirect;
+  maxResponseBytes?: number;
 };
 
 export type HttpResponse = {
@@ -99,17 +102,35 @@ async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy
   if (proxy) args.push("-x", proxy);
   if ((opts.method ?? "GET") !== "GET") args.push("-X", opts.method!);
   for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-  if (opts.body) args.push("--data-binary", opts.body);
+  if (opts.body) args.push("--data-raw", opts.body);
   args.push(url);
+
+  const maxBytes = Math.max(1, opts.maxResponseBytes ?? MAX_HTTP_RESPONSE_BYTES);
+  const hardLimit = maxBytes + 4096;
 
   return new Promise<HttpResponse>((resolve, reject) => {
     const child = spawn("curl", args);
     const chunks: Buffer[] = [];
     const errs: Buffer[] = [];
-    child.stdout.on("data", (c: Buffer) => chunks.push(c));
+    let totalBytes = 0;
+    let oversized = false;
+    child.stdout.on("data", (c: Buffer) => {
+      if (oversized) return;
+      totalBytes += c.length;
+      if (totalBytes > hardLimit) {
+        oversized = true;
+        child.kill("SIGKILL");
+        reject(new Error(`HTTP 响应体超过上限 (${maxBytes} bytes)`));
+        return;
+      }
+      chunks.push(c);
+    });
     child.stderr.on("data", (c: Buffer) => errs.push(c));
-    child.on("error", reject);
+    child.on("error", (err) => {
+      if (!oversized) reject(err);
+    });
     child.on("close", (code) => {
+      if (oversized) return;
       if (code !== 0) {
         reject(new Error("curl exit " + code + ": " + Buffer.concat(errs).toString("utf8").slice(0, 160)));
         return;
@@ -122,6 +143,10 @@ async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy
         return;
       }
       const bodyBytes = out.subarray(0, out.length - Buffer.byteLength(m[0], "utf8"));
+      if (bodyBytes.length > maxBytes) {
+        reject(new Error(`HTTP 响应体超过上限 (${maxBytes} bytes)`));
+        return;
+      }
       const contentType = m[2] ?? "";
       resolve({
         status: Number(m[1]),
@@ -135,12 +160,40 @@ async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy
   });
 }
 
+async function readBoundedResponse(res: Response, maxBytes: number): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP 响应体超过上限 (${maxBytes} bytes)`);
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(`HTTP 响应体超过上限 (${maxBytes} bytes)`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
+}
 
-export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?: number; userAgent?: string } = {}): HttpClient {
+
+export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?: number; userAgent?: string; maxResponseBytes?: number } = {}): HttpClient {
   const proxy = options.proxy ?? "";
   const timeoutMs = options.timeoutMs ?? config.fetchTimeoutMs;
   const gapMs = options.gapMs ?? config.minRequestGapMs;
   const ua = options.userAgent ?? DEFAULT_UA;
+  const defaultMaxBytes = Math.max(1, options.maxResponseBytes ?? MAX_HTTP_RESPONSE_BYTES);
   let lastAt = 0;
 
   async function waitGap() {
@@ -159,10 +212,12 @@ export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?
     const timeout = opts.timeoutMs ?? timeoutMs;
     const startedAt = Date.now();
 
+    const maxBytes = Math.max(1, opts.maxResponseBytes ?? defaultMaxBytes);
     if (CURL_OK) {
       try {
-        return await viaCurl(url, opts, timeout, proxy);
+        return await viaCurl(url, { ...opts, maxResponseBytes: maxBytes }, timeout, proxy);
       } catch (err) {
+        if (err instanceof Error && err.message.includes("响应体超过上限")) throw err;
         // curl 已经跑满超时就不再回退 fetch —— 否则同一个慢源要白等两倍超时。
         // 只有"快速失败"（TLS 指纹、curl 不可用）才值得换 fetch 再试一次。
         if (Date.now() - startedAt >= timeout * 0.8) throw err;
@@ -192,7 +247,7 @@ export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?
     }
     try {
       const res = await doFetch(url, init);
-      const bytes = Buffer.from(await res.arrayBuffer());
+      const bytes = await readBoundedResponse(res, maxBytes);
       const contentType = res.headers.get("content-type") ?? "";
       return {
         status: res.status,
