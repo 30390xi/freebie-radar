@@ -15,6 +15,7 @@ import { randomToken, sha256Base64Url, sha256Hex, signToken, timingSafeEqualStr,
 import { adminHostAllowed, clientAddress, limitClientAction, limitUserAction } from "./security.ts";
 import { burnPasswordCheck, clearPasswordFailures, hashPassword, passwordLockRemaining, registerPasswordFailure, validatePassword, verifyPassword } from "./password.ts";
 import { loginMethodsConfigured, loginWallActive } from "./login-wall.ts";
+import { disconnectPushSession } from "./push-ws.ts";
 import {
   admissionBlocked,
   findLocalUser,
@@ -132,7 +133,10 @@ export function createSession(c: Context, userId: number): void {
 
 export function destroySession(c: Context): void {
   const id = getCookie(c, SESSION_COOKIE);
-  if (id) run("DELETE FROM sessions WHERE id = ?", id);
+  if (id) {
+    run("DELETE FROM sessions WHERE id = ?", id);
+    disconnectPushSession(id);
+  }
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
 }
 
@@ -731,6 +735,8 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
 
   /** 待补码用户提交邀请码：核销成功才真正建号，避免「先建号再失败」留下空用户 */
   app.post("/api/auth/redeem-invite", async (c) => {
+    const cooled = limitClientAction(c, "redeem-invite", 10, 60_000);
+    if (cooled) return cooled;
     const raw = getCookie(c, PENDING_COOKIE) ?? "";
     const pending = raw ? verifySignedToken<{ profile: LinuxdoProfile }>(raw) : null;
     if (!pending?.profile) return c.json({ error: "注册凭证已过期，请重新登录 LINUX DO", expired: true }, 400);
@@ -746,6 +752,10 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
 
     const existing = findUserByLinuxdoId(pending.profile.id);
     if (existing) {
+      if (existing.disabled === 1) {
+        deleteCookie(c, PENDING_COOKIE, { path: "/" });
+        return c.json({ error: "该账号已被站点停用" }, 403);
+      }
       // 重复提交：已经建过号就直接登录，别让用户卡在补码页
       createSession(c, existing.id);
       deleteCookie(c, PENDING_COOKIE, { path: "/" });

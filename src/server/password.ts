@@ -21,6 +21,24 @@ export const PASSWORD_MAX = 128;
 export const PASSWORD_MAX_FAILURES = 10;
 export const PASSWORD_WINDOW_MS = 5 * 60_000;
 export const PASSWORD_LOCK_MS = 5 * 60_000;
+const INITIAL_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+
+/** 生成嚴格定長且必通過 validatePassword 的一次性初始密碼（拒絕截斷變短風險）。 */
+export function generateInitialPassword(length = 12): string {
+  const len = Math.max(PASSWORD_MIN, Math.min(PASSWORD_MAX, Math.round(length)));
+  const bytes = randomBytes(len * 2);
+  let out = "";
+  for (let i = 0; i < bytes.length && out.length < len; i += 1) {
+    // rejection sampling 避開 modulo 偏差（256 % 57 = 28 -> 上界 228）
+    const limit = Math.floor(256 / INITIAL_PASSWORD_ALPHABET.length) * INITIAL_PASSWORD_ALPHABET.length;
+    if (bytes[i]! < limit) out += INITIAL_PASSWORD_ALPHABET[bytes[i]! % INITIAL_PASSWORD_ALPHABET.length];
+  }
+  while (out.length < len) {
+    const b = randomBytes(1)[0]!;
+    out += INITIAL_PASSWORD_ALPHABET[b % INITIAL_PASSWORD_ALPHABET.length];
+  }
+  return out;
+}
 
 const scrypt = promisify(scryptCallback) as (
   password: string,
@@ -116,10 +134,28 @@ export function passwordLockRemaining(keys: readonly string[], now = Date.now())
   return longest;
 }
 
+const MAX_FAILURE_ENTRIES = 5000;
+
+function pruneFailureEntries(now: number): void {
+  if (failures.size <= MAX_FAILURE_ENTRIES) return;
+  // 1) 先清已過期且非鎖定中條目，絕不誤清仍在鎖定內的條目
+  for (const [k, entry] of failures) {
+    if (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS) {
+      failures.delete(k);
+    }
+  }
+  if (failures.size <= MAX_FAILURE_ENTRIES) return;
+  // 2) 仍超上限時只淘汰最舊的「未鎖定」條目，防範洗表攻擊清空既有鎖定
+  for (const [k, entry] of failures) {
+    if (failures.size <= MAX_FAILURE_ENTRIES) break;
+    if (entry.lockedUntil <= now) failures.delete(k);
+  }
+}
+
 export function registerPasswordFailure(keys: readonly string[], now = Date.now()): void {
   for (const key of keys) {
     const entry = failures.get(key);
-    if (!entry || now - entry.windowStartedAt >= PASSWORD_WINDOW_MS) {
+    if (!entry || (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS)) {
       failures.set(key, { failures: 1, windowStartedAt: now, lockedUntil: 0 });
       continue;
     }
@@ -130,8 +166,7 @@ export function registerPasswordFailure(keys: readonly string[], now = Date.now(
       entry.windowStartedAt = now;
     }
   }
-  // 只是内存计数：条目太多时整体清空，避免长期运行被随机用户名撑大（清空等价于全部解锁，可接受）
-  if (failures.size > 5000) failures.clear();
+  pruneFailureEntries(now);
 }
 
 export function clearPasswordFailures(keys: readonly string[]): void {

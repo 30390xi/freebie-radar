@@ -15,7 +15,7 @@ import {
 } from "./db.ts";
 import { randomToken } from "./crypto.ts";
 import { registerSecurity, registerPublicCache, limitUserAction, adminHostAllowed } from "./security.ts";
-import { hashPassword, validateLocalUsername, validatePassword } from "./password.ts";
+import { generateInitialPassword, hashPassword, validateLocalUsername, validatePassword } from "./password.ts";
 import { reconcileSourceCategory, getSourceHints, getManualClassification } from "./source-settings.ts";
 import { getClassificationSettings, readClassificationAudit, saveClassificationSettings } from "./classification-settings.ts";
 import { buildPreferenceProfile, reorderByPreference, SELFHOST_USER_ID } from "./personalize.ts";
@@ -1555,7 +1555,11 @@ function takeExternalQuota(key: string, limit: number, windowMs = 60_000): numbe
   }
   hits.push(now);
   externalQuota.set(key, hits);
-  if (externalQuota.size > 2000) externalQuota.clear();
+  if (externalQuota.size > 2000) {
+    for (const [k, ts] of externalQuota) {
+      if (!ts.some((t) => now - t < windowMs)) externalQuota.delete(k);
+    }
+  }
   return 0;
 }
 
@@ -3852,7 +3856,7 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
       const bad = validatePassword(given);
       if (bad) return c.json({ error: bad }, 400);
     }
-    const generated = given ? "" : randomToken(9).replace(/[^A-Za-z0-9]/g, "").slice(0, 12);
+    const generated = given ? "" : generateInitialPassword(12);
     const password = given || generated;
     try {
       if (!setUserPassword(id, await hashPassword(password))) return c.json({ error: "用户不存在" }, 404);
@@ -3985,7 +3989,10 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
       limit: items.length,
     });
     c.header("Content-Type", "application/rss+xml; charset=utf-8");
-    c.header("Cache-Control", salt.startsWith("user-") ? "private, no-store" : "public, max-age=300");
+    c.header(
+      "Cache-Control",
+      salt.startsWith("user-") || loginWallActive() ? "private, no-store" : "public, max-age=300",
+    );
     c.header("ETag", etag);
     return c.body(xml);
   }

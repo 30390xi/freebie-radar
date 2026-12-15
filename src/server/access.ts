@@ -1,6 +1,7 @@
 import { all, get, run, txImmediate } from "./db.ts";
 import { config, isPublicSite } from "./config.ts";
 import { generateInviteCode, randomToken } from "./crypto.ts";
+import { disconnectPushUser } from "./push-ws.ts";
 
 /* ------------------------------------------------------------------ *
  * 运营配置：登录/注册开关、入站公告
@@ -341,7 +342,10 @@ export function listUsers(limit = 200): AdminUserRow[] {
 
 export function setUserDisabled(id: number, disabled: boolean): boolean {
   const res = run("UPDATE users SET disabled = ? WHERE id = ?", disabled ? 1 : 0, id);
-  if (disabled) run("DELETE FROM sessions WHERE user_id = ?", id);
+  if (disabled) {
+    run("DELETE FROM sessions WHERE user_id = ?", id);
+    disconnectPushUser(id);
+  }
   return Number(res.changes) > 0;
 }
 

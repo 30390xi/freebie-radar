@@ -123,6 +123,33 @@ export function unregisterPushConnection(connection: Connection): void {
   detach(connection, false);
 }
 
+/** 账号停用时立即踢断该用户的全部 WebSocket 连接，不等心跳周期。 */
+export function disconnectPushUser(userId: number): number {
+  const set = connections.get(userId);
+  if (!set || set.size === 0) return 0;
+  let closed = 0;
+  for (const connection of [...set]) {
+    detach(connection, true);
+    closed += 1;
+  }
+  return closed;
+}
+
+/** 登出单一会话时立即踢断绑定该 sessionId 的 WebSocket 连接，不影响同账号其他设备。 */
+export function disconnectPushSession(sessionId: string): number {
+  if (!sessionId) return 0;
+  let closed = 0;
+  for (const set of [...connections.values()]) {
+    for (const connection of [...set]) {
+      if (connection.sessionId === sessionId) {
+        detach(connection, true);
+        closed += 1;
+      }
+    }
+  }
+  return closed;
+}
+
 /** 会话是否还能代表这个用户：会话行还在、未过期、用户没被停用、站点没暂停个人端。 */
 function sessionStillValid(sessionId: string, userId: number): boolean {
   if (!sessionId) return false;
