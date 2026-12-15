@@ -5,6 +5,7 @@ import { demoteEditorialGoods, demoteOfflineCategory, enforceFreebieEvidence, FR
 import { calibrateScoreByObtain } from "./alias.ts";
 import type { RawItem } from "../collectors/types.ts";
 import { get, run } from "../db.ts";
+import { invalidateAiStatsCache } from "../ai-admin.ts";
 import { finishAiJob, recordAiBatch, startAiJob } from "./ai-telemetry.ts";
 import { getSourceHints, applyManualClassification } from "../source-settings.ts";
 import { categoryForSource } from "../../shared/source-classification.ts";
@@ -238,6 +239,8 @@ codes: parseCodes(cur.codes),
       new Date().toISOString(),
       itemId,
     );
+    // 判定写库后失效 live 统计缓存：否则面板重统计会滞后最多一个 TTL（2.5s）
+    invalidateAiStatsCache();
     return {
       aiKeep: effectiveKeep,
       kind: effectiveKind,

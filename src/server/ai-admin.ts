@@ -25,9 +25,6 @@ import {
 } from "./enrich/ai-settings.ts";
 
 let backfillRunning = false;
-export function isBackfillRunning(): boolean {
-  return backfillRunning;
-}
 
 type HeavyStatsCache = {
   atMs: number;
@@ -610,6 +607,8 @@ export function reclassifyStoredItems(scope: "other" | "all" = "other", options:
         );
       }
     });
+    // live 轮询的 stats 有 2.5s 缓存；批量重整写库后立刻失效，避免面板滞后一整个 TTL
+    invalidateAiStatsCache();
   }
   const lastId = rows.length ? rows[rows.length - 1]!.id : null;
   return {
