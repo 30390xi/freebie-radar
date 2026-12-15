@@ -135,27 +135,69 @@ export function passwordLockRemaining(keys: readonly string[], now = Date.now())
 }
 
 const MAX_FAILURE_ENTRIES = 5000;
+/** 满表 fail-closed 时告知客户端的等待秒数（本次失败未计入） */
+const OVERFLOW_WAIT_SECONDS = Math.ceil(PASSWORD_LOCK_MS / 1000);
 
-function pruneFailureEntries(now: number): void {
-  if (failures.size <= MAX_FAILURE_ENTRIES) return;
-  // 1) 先清已過期且非鎖定中條目，絕不誤清仍在鎖定內的條目
+/**
+ * 为新 key 腾一个槽位：只清过期且未锁定的条目，绝不动活跃条目
+ * （尤其 failures>=2 的未锁定条目——淘汰它们等于把临近锁定的账号计数洗掉）。
+ * @returns true 可建档；false 表示满表且无过期条目可清，调用方必须 fail closed。
+ */
+function ensureRoomForNewEntry(now: number): boolean {
+  if (failures.size < MAX_FAILURE_ENTRIES) return true;
   for (const [k, entry] of failures) {
     if (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS) {
       failures.delete(k);
     }
   }
-  if (failures.size <= MAX_FAILURE_ENTRIES) return;
-  // 2) 仍超上限時只淘汰最舊的「未鎖定」條目，防範洗表攻擊清空既有鎖定
-  for (const [k, entry] of failures) {
-    if (failures.size <= MAX_FAILURE_ENTRIES) break;
-    if (entry.lockedUntil <= now) failures.delete(k);
-  }
+  return failures.size < MAX_FAILURE_ENTRIES;
 }
 
-export function registerPasswordFailure(keys: readonly string[], now = Date.now()): void {
+/**
+ * 满表预检：必须在密码校验之前调用，真正阻断猜测。
+ *
+ * 只统计「本次请求需要新建的 key」——已有条目（包括临近锁定的）绝不动。全有或全无：
+ * 按本次请求所有要新建的 key 总数算槽位，4999 条 + [account, ip] 双新 key（只差 1 槽）
+ * 也必须整次 fail closed，不做半记账。
+ * @returns 0 可继续；>0 需要等待的秒数（调用方应直接 429，不再算 scrypt、不建档）。
+ */
+export function passwordFailureRoom(keys: readonly string[], now = Date.now()): number {
+  let needNew = 0;
+  const seen = new Set<string>();
+  for (const key of keys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = failures.get(key);
+    if (!entry || (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS)) {
+      needNew += 1;
+    }
+  }
+  // 已有条目不动；needNew=0 的正常路径不额外全扫表
+  if (needNew === 0 || failures.size + needNew <= MAX_FAILURE_ENTRIES) return 0;
+  // 满表：先清过期且未锁定的条目（与 ensureRoomForNewEntry 完全同条件）
+  for (const [k, entry] of failures) {
+    if (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS) {
+      failures.delete(k);
+    }
+  }
+  return failures.size + needNew > MAX_FAILURE_ENTRIES ? OVERFLOW_WAIT_SECONDS : 0;
+}
+
+/**
+ * 记录一次失败。
+ * @returns 0 表示所有 key 都已计入；>0 表示满表 fail-closed、本次失败未计入，
+ *         值为客户端应等待的秒数（调用方据此返回 429 + Retry-After，而不是静默丢弃）。
+ */
+export function registerPasswordFailure(keys: readonly string[], now = Date.now()): number {
+  let overflow = 0;
   for (const key of keys) {
     const entry = failures.get(key);
     if (!entry || (entry.lockedUntil <= now && now - entry.windowStartedAt >= PASSWORD_WINDOW_MS)) {
+      // 新条目（或过期重建）：先确保有空位；没有就 fail closed，绝不「建档后被同一次 prune 淘汰」
+      if (!ensureRoomForNewEntry(now)) {
+        overflow = Math.max(overflow, OVERFLOW_WAIT_SECONDS);
+        continue;
+      }
       failures.set(key, { failures: 1, windowStartedAt: now, lockedUntil: 0 });
       continue;
     }
@@ -166,7 +208,12 @@ export function registerPasswordFailure(keys: readonly string[], now = Date.now(
       entry.windowStartedAt = now;
     }
   }
-  pruneFailureEntries(now);
+  return overflow;
+}
+
+/** 测试用：当前条目数，用于断言硬上限 */
+export function passwordFailureEntryCountForTests(): number {
+  return failures.size;
 }
 
 export function clearPasswordFailures(keys: readonly string[]): void {

@@ -48,6 +48,115 @@ test("password：暴力破解锁定表不可被 5000+ 随机账号洗表清空",
   pw.resetPasswordLimiterForTests();
 });
 
+test("password：临近锁定（9 次失败）的账号不可被洗表重置锁定", () => {
+  pw.resetPasswordLimiterForTests();
+  const t0 = 1_700_000_000_000;
+  // 失败 9 次（未满 10，未锁定，但计数已很高）
+  for (let i = 0; i < pw.PASSWORD_MAX_FAILURES - 1; i += 1) {
+    pw.registerPasswordFailure(["account:victim2", "ip:203.0.113.7"], t0);
+  }
+  assert.equal(pw.passwordLockRemaining(["account:victim2"], t0), 0, "9 次失败时尚未锁定");
+
+  // 攻击者用 5005 组 [account, ip] 双 key（与真实调用一致）洗表，撑爆上限并触发淘汰
+  for (let i = 0; i < 5005; i += 1) {
+    pw.registerPasswordFailure([`account:spray2_${i}`, `ip:spray2_${i}`], t0 + 1000);
+  }
+
+  // 第 10 次失败应立即锁定；洗表不得把 9 次失败的计数洗掉
+  pw.registerPasswordFailure(["account:victim2", "ip:203.0.113.7"], t0 + 2000);
+  assert.ok(
+    pw.passwordLockRemaining(["account:victim2"], t0 + 2000) > 0,
+    "第 10 次失败后应锁定；旧逻辑会先淘汰 9 次失败的未锁定条目，导致此处剩余时间为 0",
+  );
+  pw.resetPasswordLimiterForTests();
+});
+
+test("password：满表（5000 条 failures>=2）时新 key fail-closed，不静默丢弃计数", () => {
+  pw.resetPasswordLimiterForTests();
+  const t0 = 1_700_000_000_000;
+  // 用 5000 条 failures>=2 的未锁定条目占满表：旧逻辑下新 key 建档后会在同一次调用末尾
+  // 被 prune 淘汰，导致新账号 12 连败仍然 locked=0。
+  for (let i = 0; i < 5000; i += 1) {
+    const key = `account:fill_${i}`;
+    pw.registerPasswordFailure([key], t0);
+    pw.registerPasswordFailure([key], t0);
+  }
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000, "应占满 5000 槽");
+
+  // 真实调用是 [account, ip] 双 key：满表且无可淘汰低风险条目时，两者都 fail closed。
+  const keys = ["account:newcomer", "ip:198.51.100.99"];
+  const overflow = pw.registerPasswordFailure(keys, t0);
+  assert.ok(overflow > 0, "满表应返回 overflow 秒数（调用方据此 429），不能静默丢弃");
+  assert.equal(pw.passwordLockRemaining(["account:newcomer"], t0), 0, "fail-closed 不建档，自然不锁定");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000, "表 size 恒 <= 5000");
+  for (let i = 0; i < 11; i += 1) {
+    assert.ok(pw.registerPasswordFailure(keys, t0) > 0, "每次满表失败都显式 overflow");
+  }
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+
+  // 对照组：空表时双 key 第 10 次应锁定，证明 overflow 只发生在满表、不是误伤正常路径。
+  pw.resetPasswordLimiterForTests();
+  const baseline = ["account:baseline", "ip:198.51.100.98"];
+  for (let i = 0; i < pw.PASSWORD_MAX_FAILURES; i += 1) {
+    assert.equal(pw.registerPasswordFailure(baseline, t0), 0);
+  }
+  assert.ok(pw.passwordLockRemaining(["account:baseline"], t0) > 0, "空表第 10 次 account 应锁定");
+  assert.ok(pw.passwordLockRemaining(["ip:198.51.100.98"], t0) > 0, "空表第 10 次 ip 也应锁定");
+  assert.ok(pw.passwordFailureEntryCountForTests() <= 5000);
+  pw.resetPasswordLimiterForTests();
+});
+
+test("password：passwordFailureRoom 满表预检全有或全无，已有条目与过期清理语义", () => {
+  pw.resetPasswordLimiterForTests();
+  const t0 = 1_700_000_000_000;
+
+  // 空表：新 key 不等待；建档后 needNew=0 也不等待。
+  assert.equal(pw.passwordFailureRoom(["account:a"], t0), 0);
+  pw.registerPasswordFailure(["account:a"], t0);
+  assert.equal(pw.passwordFailureRoom(["account:a"], t0), 0);
+
+  // 填到 4999：只剩 1 个空槽。
+  for (let i = 0; i < 4998; i += 1) pw.registerPasswordFailure([`account:f_${i}`], t0);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 4999);
+
+  // 需要 2 槽却只有 1 槽：整次 overflow，且预检不建档、不做半记账。
+  assert.equal(pw.passwordFailureRoom(["account:new1", "account:new2"], t0), 300);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 4999, "预检只清过期条目，不建档");
+  // 需要 1 槽：放行；满表但两 key 都已存在：needNew=0，放行。
+  assert.equal(pw.passwordFailureRoom(["account:new1"], t0), 0);
+  assert.equal(pw.passwordFailureRoom(["account:a", "account:f_0"], t0), 0);
+
+  // 过期且未锁定的条目应被预检清理，腾出槽位后放行。
+  pw.registerPasswordFailure(["account:last"], t0); // size -> 5000
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+  const t1 = t0 + pw.PASSWORD_WINDOW_MS + 1;
+  assert.equal(pw.passwordFailureRoom(["account:brand-new"], t1), 0);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 0, "过期条目应被清理干净");
+
+  pw.resetPasswordLimiterForTests();
+});
+
+test("auth：失败表满时 /api/auth/password/login 返回 429 + Retry-After，不误报 401", async () => {
+  pw.resetPasswordLimiterForTests();
+  // 路由用的是真实 Date.now()，填充条目必须处于窗口内，否则会被当成过期清理掉
+  const now = Date.now();
+  for (let i = 0; i < 5000; i += 1) {
+    const key = `account:fill_${i}`;
+    pw.registerPasswordFailure([key], now);
+    pw.registerPasswordFailure([key], now);
+  }
+  const res = await app.request("/api/auth/password/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "overflow_probe_user", password: "wrong-password" }),
+  });
+  assert.equal(res.status, 429, "满表 fail-closed 应返回 429，而不是 401");
+  assert.ok(Number(res.headers.get("retry-after")) > 0, "应带 Retry-After");
+  const body = (await res.json()) as { retryAfter?: number };
+  assert.ok((body.retryAfter ?? 0) > 0, "错误体应带 retryAfter");
+  pw.resetPasswordLimiterForTests();
+});
+
 test("auth：POST /api/auth/redeem-invite 拒绝已停用账号并具备防枚举限流", async () => {
   security.resetSecurityLimiterForTests();
   const now = new Date().toISOString();

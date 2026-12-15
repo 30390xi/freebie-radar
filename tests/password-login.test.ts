@@ -250,6 +250,133 @@ test("限流：窗口过去后自动解锁（时间参数化，不用真的等 5
   assert.equal(pw.passwordLockRemaining(keys, t0 + pw.PASSWORD_LOCK_MS + 1), 0, "锁到期后应自动解锁");
 });
 
+/* ------------------------------------------------------------------ *
+ * 满表 fail-closed：预检必须在密码校验之前，真正阻断猜测
+ * ------------------------------------------------------------------ */
+
+test("满表 fail-closed：正确密码也必须 429，不下发 cookie、不建档、不锁定", async () => {
+  pw.resetPasswordLimiterForTests();
+  const name = `FullCorrect${next()}`;
+  await createLocal(name, "correct-pass-123");
+  const now = Date.now();
+  for (let i = 0; i < 5000; i += 1) {
+    const key = `account:fill_${i}`;
+    pw.registerPasswordFailure([key], now);
+    pw.registerPasswordFailure([key], now);
+  }
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+  const keys = [`account:${name.toLowerCase()}`, "ip:unknown"];
+
+  // 旧实现下正确密码会走到 verifyPassword 成功并 200 登录；这里必须被预检挡下。
+  const correct = await login(name, "correct-pass-123");
+  assert.equal(correct.status, 429, "满表时正确密码也必须被拒绝（旧代码会 200）");
+  assert.equal(correct.headers.get("retry-after"), "300");
+  assert.equal(((await correct.json()) as { retryAfter?: number }).retryAfter, 300);
+  assert.equal(correct.headers.get("set-cookie"), null, "不得下发会话 cookie");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000, "表 size 恒 5000");
+  assert.equal(pw.passwordLockRemaining(keys, Date.now()), 0, "两 key 均未建档，不锁定");
+
+  // 错密码同样 fail closed（不是「错误 429 / 正确 200」的可区分 oracle）。
+  const wrong = await login(name, "wrong-pass-123");
+  assert.equal(wrong.status, 429);
+  assert.equal(wrong.headers.get("retry-after"), "300");
+  assert.equal(((await wrong.json()) as { retryAfter?: number }).retryAfter, 300);
+  assert.equal(wrong.headers.get("set-cookie"), null);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+  pw.resetPasswordLimiterForTests();
+});
+
+test("满表 + account 已有 9 次失败：第 10 次不发生，预检直接 429 且不锁定", async () => {
+  pw.resetPasswordLimiterForTests();
+  const name = `ExistingAccount${next()}`;
+  await createLocal(name, "correct-pass-123");
+  const now = Date.now();
+  const accountKey = `account:${name.toLowerCase()}`;
+  for (let i = 0; i < 9; i += 1) pw.registerPasswordFailure([accountKey], now);
+  assert.equal(pw.passwordLockRemaining([accountKey], now), 0, "9 次失败尚未锁定");
+  // 填其他活跃条目到 size=5000（ip:unknown 无条目）。
+  for (let i = 0; i < 4999; i += 1) pw.registerPasswordFailure([`account:other_${i}`], now);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+
+  const res = await login(name, "wrong-pass-123");
+  assert.equal(res.status, 429, "预检发现新 key 无槽，应直接 429");
+  assert.equal(res.headers.get("retry-after"), "300");
+  assert.equal(pw.passwordLockRemaining([accountKey], Date.now()), 0, "第 10 次失败没有发生，不应锁定");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+  pw.resetPasswordLimiterForTests();
+});
+
+test("4999 边界：[account, ip] 都是新 key 时整次 429，两 key 都不建档", async () => {
+  pw.resetPasswordLimiterForTests();
+  const name = `BoundaryBothNew${next()}`;
+  await createLocal(name, "correct-pass-123");
+  const now = Date.now();
+  for (let i = 0; i < 4999; i += 1) {
+    const key = `account:bn_${i}`;
+    pw.registerPasswordFailure([key], now);
+    pw.registerPasswordFailure([key], now);
+  }
+  assert.equal(pw.passwordFailureEntryCountForTests(), 4999);
+  const keys = [`account:${name.toLowerCase()}`, "ip:unknown"];
+
+  // 需要 2 槽却只剩 1 槽：全有或全无，整次拒绝、不做半记账。
+  const res = await login(name, "wrong-pass-123");
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get("retry-after"), "300");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 4999, "不做半记账，size 仍 4999");
+  assert.equal(pw.passwordLockRemaining(keys, Date.now()), 0, "两 key 都未建档");
+  pw.resetPasswordLimiterForTests();
+});
+
+test("4999 边界：account 已有 9 次失败、ip 新 → 第 10 次 401 并锁定，随后 429 locked:true", async () => {
+  pw.resetPasswordLimiterForTests();
+  const name = `BoundaryAccountExisting${next()}`;
+  await createLocal(name, "correct-pass-123");
+  const now = Date.now();
+  const accountKey = `account:${name.toLowerCase()}`;
+  for (let i = 0; i < 9; i += 1) pw.registerPasswordFailure([accountKey], now);
+  for (let i = 0; i < 4998; i += 1) {
+    const key = `account:be_${i}`;
+    pw.registerPasswordFailure([key], now);
+    pw.registerPasswordFailure([key], now);
+  }
+  assert.equal(pw.passwordFailureEntryCountForTests(), 4999);
+
+  // 只需 1 槽（ip 新），4999+1=5000 放行：第 10 次正常计入并返回 401。
+  const tenth = await login(name, "wrong-pass-123");
+  assert.equal(tenth.status, 401, "第 10 次失败应正常计入并返回 401");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+  assert.ok(pw.passwordLockRemaining([accountKey], Date.now()) > 0, "第 10 次后 account 应锁定");
+
+  const locked = await login(name, "correct-pass-123");
+  assert.equal(locked.status, 429, "锁定后正确密码也 429");
+  assert.equal(((await locked.json()) as { locked?: boolean }).locked, true);
+  pw.resetPasswordLimiterForTests();
+});
+
+test("满表但两 key 都已存在：错密码按原逻辑累计，第 10 次后 429 locked:true", async () => {
+  pw.resetPasswordLimiterForTests();
+  const name = `FullBothExisting${next()}`;
+  await createLocal(name, "correct-pass-123");
+  const now = Date.now();
+  const accountKey = `account:${name.toLowerCase()}`;
+  const ipKey = "ip:unknown";
+  for (let i = 0; i < 9; i += 1) pw.registerPasswordFailure([accountKey, ipKey], now);
+  for (let i = 0; i < 4998; i += 1) pw.registerPasswordFailure([`account:fb_${i}`], now);
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+
+  // 预检 needNew=0 → 放行，按原逻辑累计。
+  const tenth = await login(name, "wrong-pass-123");
+  assert.equal(tenth.status, 401, "第 10 次失败正常 401");
+  assert.ok(pw.passwordLockRemaining([accountKey], Date.now()) > 0, "第 10 次后锁定");
+  assert.equal(pw.passwordFailureEntryCountForTests(), 5000);
+
+  const locked = await login(name, "correct-pass-123");
+  assert.equal(locked.status, 429, "锁定后正确密码也 429");
+  assert.equal(((await locked.json()) as { locked?: boolean }).locked, true);
+  pw.resetPasswordLimiterForTests();
+});
+
 test("禁用账号：密码正确也拒绝登录", async () => {
   pw.resetPasswordLimiterForTests();
   const name = `Banned${next()}`;
