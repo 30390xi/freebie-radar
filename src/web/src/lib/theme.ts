@@ -76,9 +76,12 @@ export function subscribeTheme(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let mediaListenerBound = false;
+
 /** 页面加载即调用：先按当前设定刷一次，避免深色用户看到白屏闪一下。 */
 export function initTheme(): void {
   current = applyTheme();
+  if (mediaListenerBound) return;
   try {
     window.matchMedia(MEDIA).addEventListener("change", () => {
       if (getThemeMode() === "system") {
@@ -86,6 +89,7 @@ export function initTheme(): void {
         notify();
       }
     });
+    mediaListenerBound = true;
   } catch {
     // 老浏览器没有 addEventListener，忽略
   }

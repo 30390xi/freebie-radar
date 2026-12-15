@@ -49,7 +49,13 @@ type Preview = {
   queued: number;
 };
 
-const num = (v: unknown, fallback: number): number => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+export function parseNumericSetting(v: unknown, fallback: number): number {
+  if (v === null || v === undefined || typeof v === "boolean") return fallback;
+  if (typeof v === "string" && v.trim() === "") return fallback;
+  const parsed = Number(v);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+const num = parseNumericSetting;
 const str = (v: unknown, fallback: string): string => (typeof v === "string" ? v : fallback);
 const bool = (v: unknown, fallback: boolean): boolean => (typeof v === "boolean" ? v : fallback);
 const REJECTION_LABEL: Record<string, string> = {
@@ -112,7 +118,10 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/me/push");
-      if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error ?? t("配置加载失败"));
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error ?? t("配置加载失败"));
+      }
       if (alive.current) {
         const data = (await res.json()) as MePushPayload;
         setPayload(data);

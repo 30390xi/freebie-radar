@@ -18,8 +18,11 @@ function tick() {
   for (const notify of listeners) notify();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeClock(listener: () => void): () => void {
+  const first = listeners.size === 0;
   listeners.add(listener);
+  // 歸零後重新訂閱時先刷新當前時間，避免相對時間停滯於前一次卸載時的舊值
+  if (first) now = Date.now();
   // 标签页切回来时先补一次，避免显示停留在后台时的旧值
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onVisible);
@@ -41,11 +44,11 @@ function onVisible() {
   if (document.visibilityState === "visible") tick();
 }
 
-function getSnapshot(): number {
+export function getNowSnapshot(): number {
   return now;
 }
 
 /** 会走的当前时间（毫秒），每 30 秒跳一次。 */
 export function useNow(): number {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeClock, getNowSnapshot, getNowSnapshot);
 }
