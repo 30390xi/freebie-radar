@@ -1,4 +1,4 @@
-import { cleanText, parseDate } from "../enrich/normalize.ts";
+import { cleanText, parseDate, sanitizeImageUrl } from "../enrich/normalize.ts";
 import { flaresolverrGet, hasFlare } from "../flaresolverr.ts";
 import type { Collector, RawItem } from "./types.ts";
 
@@ -38,9 +38,14 @@ type Message = { postId: string; text: string; datetime: string | null; imageUrl
 
 function extractTgImage(block: string): string | null {
   const bg = /tgme_widget_message_photo_wrap[^>]*style="[^"]*background-image:url\('([^']+)'\)/i.exec(block);
-  if (bg?.[1]) return bg[1];
+  if (bg?.[1]) {
+    const safe = sanitizeImageUrl(bg[1], "https://t.me/");
+    if (safe) return safe;
+  }
   const img = /<img[^>]+src="([^"]+)"/i.exec(block);
-  if (img?.[1] && !/emoji|avatar/i.test(img[1])) return img[1];
+  if (img?.[1] && !/emoji|avatar/i.test(img[1])) {
+    return sanitizeImageUrl(img[1], "https://t.me/");
+  }
   return null;
 }
 

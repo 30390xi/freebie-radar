@@ -46,6 +46,7 @@ async function post(endpoint: string, body: Record<string, unknown>, timeoutMs =
 let sessionUp = false;
 let lastSessionUse = 0;
 let idleTimer: NodeJS.Timeout | null = null;
+let sessionCreating: Promise<void> | null = null;
 
 function touchSessionIdle(endpoint: string): void {
   lastSessionUse = Date.now();
@@ -60,13 +61,21 @@ function touchSessionIdle(endpoint: string): void {
 }
 
 async function ensureSession(endpoint: string): Promise<void> {
-  if (sessionUp && Date.now() - lastSessionUse < 20 * 60_000) return;
-  const created = await post(endpoint, { cmd: "sessions.create", session: SESSION });
-  if (created.status !== "ok" && !/already exists/i.test(created.message ?? "")) {
-    throw new Error(`创建 session 失败: ${created.message ?? created.status}`);
+  if (sessionUp && Date.now() - lastSessionUse < SESSION_IDLE_MS) return;
+  if (sessionCreating) return sessionCreating;
+  sessionCreating = (async () => {
+    const created = await post(endpoint, { cmd: "sessions.create", session: SESSION });
+    if (created.status !== "ok" && !/already exists/i.test(created.message ?? "")) {
+      throw new Error(`创建 session 失败: ${created.message ?? created.status}`);
+    }
+    sessionUp = true;
+    touchSessionIdle(endpoint);
+  })();
+  try {
+    await sessionCreating;
+  } finally {
+    sessionCreating = null;
   }
-  sessionUp = true;
-  touchSessionIdle(endpoint);
 }
 
 async function dropSession(endpoint: string): Promise<void> {
@@ -75,6 +84,7 @@ async function dropSession(endpoint: string): Promise<void> {
     idleTimer = null;
   }
   sessionUp = false;
+  lastSessionUse = 0;
   try {
     await post(endpoint, { cmd: "sessions.destroy", session: SESSION }, 10_000);
   } catch {

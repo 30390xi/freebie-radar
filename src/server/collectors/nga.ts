@@ -1,4 +1,4 @@
-import { getCookieSettings } from "../cookie-store.ts";
+import { formatCookieHeader, getCookieSettings } from "../cookie-store.ts";
 import { cleanText } from "../enrich/normalize.ts";
 import type { Collector, RawItem } from "./types.ts";
 
@@ -29,13 +29,13 @@ type NgaConfig = {
 function cookieHeader(): string {
   const entry = getCookieSettings().sites.nga;
   const cookies = entry?.cookies ?? [];
-  if (!cookies.length) {
+  const base = formatCookieHeader(cookies);
+  if (!base) {
     throw new Error("未配置 NGA Cookie，请在「数据源运维 → Cookie 托管」粘贴 ngaPassportUid / ngaPassportCid");
   }
   const now = Math.floor(Date.now() / 1000);
-  const parts = cookies.map((c) => `${c.name}=${c.value}`);
-  if (!cookies.some((c) => c.name === "guestJs")) parts.push(`guestJs=${now}`);
-  return parts.join("; ");
+  if (!cookies.some((c) => c.name === "guestJs")) return `${base}; guestJs=${now}`;
+  return base;
 }
 
 function baseUrl(fid: number, page: number): string {
@@ -86,7 +86,11 @@ function parseJson(body: string): RawItem[] {
   } catch {
     const idx = body.indexOf("{");
     if (idx < 0) return [];
-    data = JSON.parse(body.slice(idx));
+    try {
+      data = JSON.parse(body.slice(idx));
+    } catch {
+      return [];
+    }
   }
   const root = data as { data?: { __T?: unknown; __U?: unknown } };
   const list = root?.data?.__T;

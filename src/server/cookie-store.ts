@@ -77,6 +77,22 @@ export function siteKeyOfSource(sourceId: string): CookieSiteKey | null {
   return SITE_BY_SOURCE[sourceId] ?? null;
 }
 
+const UNSAFE_COOKIE_NAME_RE = /[\u0000-\u001f\u007f\s;=]/;
+const UNSAFE_COOKIE_VALUE_RE = /[\u0000-\u001f\u007f;]/;
+const CTL_RE = /[\u0000-\u001f\u007f]/;
+
+function isSafeCookiePair(name: string, value: string): boolean {
+  return Boolean(name && value) && !UNSAFE_COOKIE_NAME_RE.test(name) && !UNSAFE_COOKIE_VALUE_RE.test(value);
+}
+
+/** 安全組裝 HTTP Cookie Header，過濾任何含控制字元、換行或非法分隔符的條目。 */
+export function formatCookieHeader(cookies: readonly ParsedCookie[]): string {
+  return cookies
+    .filter((c) => isSafeCookiePair(c.name, c.value))
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
+}
+
 /**
  * 兼容解析两种常见浏览器导出格式：
  * 1. Request Header 字符串（可带 `Cookie:` 前缀）：`a=1; b=2; z_c0="..."`
@@ -100,9 +116,11 @@ export function parseCookieInput(rawInput: string, site: CookieSiteKey): ParsedC
           const obj = item as { name?: unknown; value?: unknown; domain?: unknown; path?: unknown };
           const name = typeof obj.name === "string" ? obj.name.trim() : "";
           const value = typeof obj.value === "string" ? obj.value : "";
-          if (!name || !value) continue;
-          const domain = typeof obj.domain === "string" && obj.domain.trim() ? obj.domain.trim() : defaultDomain;
-          const path = typeof obj.path === "string" && obj.path.trim() ? obj.path.trim() : "/";
+          if (!isSafeCookiePair(name, value)) continue;
+          const rawDomain = typeof obj.domain === "string" ? obj.domain.trim() : "";
+          const domain = rawDomain && !CTL_RE.test(rawDomain) ? rawDomain : defaultDomain;
+          const rawPath = typeof obj.path === "string" ? obj.path.trim() : "";
+          const path = rawPath && !CTL_RE.test(rawPath) ? rawPath : "/";
           seen.set(name, { name, value, domain, path });
         }
         return [...seen.values()];
@@ -123,7 +141,7 @@ export function parseCookieInput(rawInput: string, site: CookieSiteKey): ParsedC
     if (value.length >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
       value = value.slice(1, -1);
     }
-    if (!name || !value) continue;
+    if (!isSafeCookiePair(name, value)) continue;
     seen.set(name, { name, value, domain: defaultDomain, path: "/" });
   }
   return [...seen.values()];

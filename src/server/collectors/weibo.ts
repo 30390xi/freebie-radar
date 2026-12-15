@@ -1,4 +1,4 @@
-import { getCookieSettings } from "../cookie-store.ts";
+import { formatCookieHeader, getCookieSettings } from "../cookie-store.ts";
 import { cleanText, parseDate, sanitizeImageUrl } from "../enrich/normalize.ts";
 import type { Collector, RawItem } from "./types.ts";
 
@@ -64,11 +64,11 @@ const DEFAULT_EXCLUDE_KEYWORDS = [
 
 function cookieHeader(): string {
   const entry = getCookieSettings().sites.weibo;
-  const cookies = entry?.cookies ?? [];
-  if (!cookies.length) {
+  const header = formatCookieHeader(entry?.cookies ?? []);
+  if (!header) {
     throw new Error("未配置微博 Cookie，请在「数据源运维 → Cookie 托管」粘贴 weibo.com 登录后的 Cookie（需含 SUB）");
   }
-  return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+  return header;
 }
 
 type Status = Record<string, unknown>;

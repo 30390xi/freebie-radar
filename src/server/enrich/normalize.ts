@@ -48,9 +48,18 @@ const ENTITIES: Record<string, string> = {
 
 export function decodeEntities(s: string): string {
   return s
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&([a-z]+|#39);/gi, (m, name: string) => ENTITIES[name] ?? m);
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
+    .replace(/&#(\d+);/g, (m, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
+    .replace(/&([a-z]+|#39);/gi, (m, name: string) => {
+      const key = name.toLowerCase();
+      return Object.hasOwn(ENTITIES, key) ? ENTITIES[key]! : m;
+    });
 }
 
 /** 粗暴但够用的 HTML → 纯文本。 */
@@ -71,8 +80,10 @@ export function cleanText(input: string | null | undefined, maxLength = 400): st
 export function parseDate(input: string | number | null | undefined): string | null {
   if (input === null || input === undefined || input === "") return null;
   if (typeof input === "number") {
+    if (!Number.isFinite(input)) return null;
     const ms = input > 1e12 ? input : input * 1000;
-    return new Date(ms).toISOString();
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
   }
   const s = input.trim();
   if (/^\d{10}$/.test(s)) return new Date(Number(s) * 1000).toISOString();
