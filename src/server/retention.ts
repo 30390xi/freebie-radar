@@ -161,6 +161,7 @@ function buildCleanupPlans(cfg: RetentionSettings, iso: (days: number) => string
               AND deleted_at IS NULL
               AND COALESCE(published_at, first_seen_at) < ?`,
       params: [iso(cfg.itemDays)],
+      slice: true,
     },
     {
       label: "过期福利条目",
@@ -171,6 +172,7 @@ function buildCleanupPlans(cfg: RetentionSettings, iso: (days: number) => string
               AND deleted_at IS NULL
               AND COALESCE(published_at, first_seen_at) < ?`,
       params: [iso(cfg.keptDays)],
+      slice: true,
     },
     {
       // 「人工关闭 / 来源不明」的：**软删**而不是 DELETE（审查 R3-P1-1、必改第 1、2 条）。
@@ -213,6 +215,7 @@ function buildCleanupPlans(cfg: RetentionSettings, iso: (days: number) => string
               AND deleted_at IS NULL
               AND COALESCE(published_at, first_seen_at) < ?`,
       params: [iso(cfg.ignoredDays)],
+      slice: true,
     },
     {
       label: "推送日志",
@@ -254,6 +257,23 @@ function buildCleanupPlans(cfg: RetentionSettings, iso: (days: number) => string
   ];
 }
 
+/** 解析分片删除计划的 `DELETE FROM <table> WHERE <cond>`（允许表名与 WHERE 之间换行）。 */
+export function parseSlicedDeleteSql(sql: string): { table: string; where: string } | null {
+  const match = /^\s*DELETE\s+FROM\s+(\w+)\s+WHERE\s+([\s\S]+)$/i.exec(sql);
+  if (!match) return null;
+  return { table: match[1]!, where: match[2]! };
+}
+
+/** 所有启用分片删除的清理计划及其解析结果（供自检与测试做结构性断言）。 */
+export function slicedCleanupPlans(
+  cfg: RetentionSettings = getRetention(),
+): { label: string; sql: string; parsed: { table: string; where: string } | null }[] {
+  const iso = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  return buildCleanupPlans(cfg, iso)
+    .filter((p) => p.slice)
+    .map((p) => ({ label: p.label, sql: p.sql, parsed: parseSlicedDeleteSql(p.sql) }));
+}
+
 /** 清理计划覆盖的表名（自检与测试用：从 SQL 里解析，不另存一份清单）。 */
 export function cleanupTables(cfg: RetentionSettings = getRetention()): string[] {
   const iso = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -287,8 +307,8 @@ export function runCleanup(s?: RetentionSettings, dryRun = false): CleanupReport
       deleted[p.label] = Number(run(p.sql, ...p.params).changes);
     } else if (p.slice) {
       // DELETE FROM <表> WHERE <条件> → 拆成表名 + 条件，按 rowid 分片删
-      const match = /^DELETE FROM (\w+) WHERE (.+)$/s.exec(p.sql);
-      deleted[p.label] = match ? deleteSliced(match[1]!, match[2]!, p.params) : Number(run(p.sql, ...p.params).changes);
+      const parsed = parseSlicedDeleteSql(p.sql);
+      deleted[p.label] = parsed ? deleteSliced(parsed.table, parsed.where, p.params) : Number(run(p.sql, ...p.params).changes);
     } else {
       const info = run(p.sql, ...p.params);
       deleted[p.label] = Number(info.changes);

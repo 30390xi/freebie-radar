@@ -356,12 +356,16 @@ async function runRebuildPass(): Promise<RebuildResult> {
       if (!leftover) break;
       if (round === MAX_PATCH_ROUNDS) break;
       const ids = [...pending];
-      const rows = all<BlockedCandidate>(
-        `SELECT id, source_id, title, summary FROM items WHERE id IN (${ids.map(() => "?").join(",")})`,
-        ...ids,
-      );
-      // 补算要用**本轮同一份规则快照**（正则 + 关键词一起），否则口径会和扫描结果不一致
-      patched += applyBlockedRows(rows, activeRules, false);
+      // 分塊查詢，避免重建期間大批量寫入使 WHERE id IN (...) 撞破 SQLite 參數上限
+      for (let offset = 0; offset < ids.length; offset += BLOCK_SCAN_BATCH) {
+        const chunk = ids.slice(offset, offset + BLOCK_SCAN_BATCH);
+        const rows = all<BlockedCandidate>(
+          `SELECT id, source_id, title, summary FROM items WHERE id IN (${chunk.map(() => "?").join(",")})`,
+          ...chunk,
+        );
+        // 补算要用**本轮同一份规则快照**（正则 + 关键词一起），否则口径会和扫描结果不一致
+        patched += applyBlockedRows(rows, activeRules, false);
+      }
       for (const id of ids) applied.add(id);
     }
     if (leftover) {
