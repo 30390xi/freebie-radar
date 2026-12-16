@@ -115,6 +115,7 @@ docker compose logs -f --tail 50
 | `ADMIN_TOKEN` | 管理区密码，公网部署必须设强密码 |
 | `DATABASE_PATH` | SQLite 路径，默认 `./data/radar.db`（容器内 `/data/radar.db`） |
 | `PUSH_CHANNEL` + `TELEGRAM_*` | 设 `telegram` 并填 Bot Token / Chat ID 才会推送 |
+| `TELEGRAM_INTERACTIVE` | 自建站全局 Bot：内联反馈按钮 + `/prefs` 偏好面板（仅自建站、需开启调度与推送配置） |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 首次启动的 AI 默认值，之后在「AI 引擎」里改 |
 | `SITE_MODE` | `auto` / `selfhost` / `public`，决定站点形态 |
 | `FLARESOLVERR_URL` | 采集 Cloudflare 站点（如 LINUX DO）时需要的过盾地址 |

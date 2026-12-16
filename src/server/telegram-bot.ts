@@ -23,6 +23,7 @@ type ItemFeedbackRow = {
   starred: number;
   status: string;
   ignored_at: string | null;
+  ignored_by: string | null;
 };
 
 export type ItemFeedbackState = {
@@ -41,7 +42,7 @@ export type TelegramBotDeps = {
 
 /** 仅在自建站启用全局交互 Bot */
 export function telegramBotEnabled(): boolean {
-  return !isPublicSite && pushEnabled && config.telegramInteractive;
+  return !isPublicSite && config.enableScheduler && pushEnabled && config.telegramInteractive;
 }
 
 /** 单条推送消息下方的反馈按钮 */
@@ -60,6 +61,27 @@ export function buildItemFeedbackKeyboard(
   };
 }
 
+function isLoopbackHostname(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/\.$/, "");
+  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  if (!bare) return true;
+  if (bare === "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local")) return true;
+  if (bare === "0.0.0.0" || /^127\./.test(bare)) return true;
+  // ::1 / :: 以及 IPv4 映射回环（URL 会把 ::ffff:127.0.0.1 规范化成 ::ffff:7f00:1）
+  if (bare === "::1" || bare === "::" || bare === "0:0:0:0:0:0:0:1" || bare === "0:0:0:0:0:0:0:0") return true;
+  const mapped = /^::ffff:(.+)$/.exec(bare)?.[1];
+  if (!mapped) return false;
+  let ipv4: number | null = null;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
+    const p = mapped.split(".").map(Number);
+    ipv4 = ((p[0]! << 24) | (p[1]! << 16) | (p[2]! << 8) | p[3]!) >>> 0;
+  } else {
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+    if (hex) ipv4 = (((parseInt(hex[1]!, 16) << 16) | parseInt(hex[2]!, 16)) >>> 0);
+  }
+  return ipv4 !== null && (ipv4 >>> 24 === 127 || ipv4 === 0);
+}
+
 /**
  * 校验并规范化 Telegram URL 按钮地址。
  * Telegram Bot API 会直接以 HTTP 400（BUTTON_URL_INVALID）拒绝 localhost / 回环或无效协议链接，
@@ -75,17 +97,8 @@ export function safeTelegramWebUrl(raw: string): string | null {
     return null;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  const host = parsed.hostname.toLowerCase();
-  if (
-    !host ||
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    /^127\./.test(host)
-  ) {
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host || isLoopbackHostname(host)) {
     return null;
   }
   return trimmed;
@@ -127,7 +140,7 @@ export function toggleSelfhostItemFeedback(
   now = new Date().toISOString(),
 ): { ok: true; state: ItemFeedbackState; toast: string } | { ok: false; toast: string } {
   const row = get<ItemFeedbackRow>(
-    "SELECT id, source_id, title, summary, liked, starred, status, ignored_at FROM items WHERE id = ?",
+    "SELECT id, source_id, title, summary, liked, starred, status, ignored_at, ignored_by FROM items WHERE id = ?",
     itemId,
   );
   if (!row) return { ok: false, toast: "该条目不存在或已被清理" };
@@ -148,6 +161,9 @@ export function toggleSelfhostItemFeedback(
   } else {
     if (row.status !== "active" && row.status !== "ignored") {
       return { ok: false, toast: "该条目已下线或待审核，无法切换" };
+    }
+    if (row.status === "ignored" && row.ignored_by === "ai") {
+      return { ok: false, toast: "该条目是 AI 判定关闭的，不能从面板恢复" };
     }
     hidden = !hidden;
     if (hidden) {
@@ -171,12 +187,13 @@ export function restoreSelfhostHiddenItem(
   itemId: number,
 ): { ok: true; alreadyActive: boolean; toast: string } | { ok: false; toast: string } {
   const row = get<ItemFeedbackRow>(
-    "SELECT id, source_id, title, summary, liked, starred, status, ignored_at FROM items WHERE id = ?",
+    "SELECT id, source_id, title, summary, liked, starred, status, ignored_at, ignored_by FROM items WHERE id = ?",
     itemId,
   );
   if (!row) return { ok: false, toast: "该条目不存在或已被清理" };
   if (row.status === "active") return { ok: true, alreadyActive: true, toast: "该条目已处于显示状态" };
   if (row.status !== "ignored") return { ok: false, toast: "该条目当前状态不可恢复" };
+  if (row.ignored_by === "ai") return { ok: false, toast: "该条目是 AI 判定关闭的，不能从面板恢复" };
   restoreItemToActive(row);
   return { ok: true, alreadyActive: false, toast: "已恢复显示" };
 }
@@ -236,7 +253,7 @@ export function renderRecentListPanel(kind: "starred" | "hidden"): { text: strin
           "SELECT id, title FROM items WHERE starred = 1 AND deleted_at IS NULL ORDER BY COALESCE(starred_at, last_seen_at) DESC LIMIT 5",
         )
       : all<{ id: number; title: string }>(
-          "SELECT id, title FROM items WHERE status = 'ignored' AND ignored_at IS NOT NULL AND deleted_at IS NULL ORDER BY ignored_at DESC LIMIT 5",
+          "SELECT id, title FROM items WHERE status = 'ignored' AND ignored_at IS NOT NULL AND ignored_by IS NOT 'ai' AND deleted_at IS NULL ORDER BY ignored_at DESC LIMIT 5",
         );
 
   const title = kind === "starred" ? "⭐ 最近收藏（前 5 条）" : "🚫 最近不想看（前 5 条，点击可恢复）";
@@ -360,9 +377,27 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
+const OFFSET_SETTINGS_KEY = "telegram_bot_offset";
+
+/** offset 落 settings 表：重启后不再重放已处理的 update（内存 offset 归 0 会让非幂等 fb:* 回调反手切换） */
+function readTelegramBotOffset(): number {
+  const row = get<{ value: string }>("SELECT value FROM settings WHERE key = ?", OFFSET_SETTINGS_KEY);
+  const n = Number(row?.value ?? 0);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+}
+
+function saveTelegramBotOffset(offset: number): void {
+  if (offset <= 0) return;
+  run(
+    "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+    OFFSET_SETTINGS_KEY,
+    String(offset),
+    new Date().toISOString(),
+  );
+}
 
 /** 启动自建站全局 Bot 长轮询 */
-export function startTelegramBot(): void {
+export function startTelegramBot(options: { retryBaseMs?: number } = {}): void {
   if (!telegramBotEnabled() || abortCtrl) return;
   const ctrl = new AbortController();
   abortCtrl = ctrl;
@@ -370,20 +405,22 @@ export function startTelegramBot(): void {
   console.log("[tg-bot] 自建站全局交互 Bot 已启动（getUpdates 长轮询）");
 
   void (async () => {
-    let offset = 0;
-    let backoffMs = 2_000;
+    let offset = readTelegramBotOffset();
+    const retryBaseMs = options.retryBaseMs ?? 2_000;
+    let backoffMs = retryBaseMs;
     let conflictCount = 0;
     try {
       while (!signal.aborted) {
         try {
           const updates = await getTelegramUpdates(offset, 25, signal);
-          backoffMs = 2_000;
+          backoffMs = retryBaseMs;
           conflictCount = 0;
           for (const upd of updates) {
             offset = Math.max(offset, upd.update_id + 1);
             await handleTelegramUpdate(upd).catch((err) => {
               console.warn("[tg-bot] 处理更新失败:", err instanceof Error ? err.message : String(err));
             });
+            saveTelegramBotOffset(offset);
           }
         } catch (err) {
           if (signal.aborted) break;

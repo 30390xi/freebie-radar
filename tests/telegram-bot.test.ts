@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { after, before, test } from "node:test";
 
 process.env.DATABASE_PATH = ":memory:";
@@ -10,9 +11,10 @@ process.env.PUSH_CHANNEL = "telegram";
 process.env.TELEGRAM_BOT_TOKEN = "123456:TEST_TOKEN_ABCDEFGHIJKLMNOP";
 process.env.TELEGRAM_CHAT_ID = "99887766";
 process.env.TELEGRAM_INTERACTIVE = "true";
-process.env.ENABLE_SCHEDULER = "false";
+process.env.ENABLE_SCHEDULER = "true";
 
 const db = await import("../src/server/db.ts");
+const { config } = await import("../src/server/config.ts");
 const { buildPreferenceProfile, clearPersonalizeCache, SELFHOST_USER_ID } = await import("../src/server/personalize.ts");
 const { ensureSources } = await import("../src/server/collectors/index.ts");
 const push = await import("../src/server/push.ts");
@@ -27,6 +29,9 @@ const {
   safeTelegramWebUrl,
   telegramBotEnabled,
   toggleSelfhostItemFeedback,
+  renderRecentListPanel,
+  startTelegramBot,
+  stopTelegramBot,
 } = await import("../src/server/telegram-bot.ts");
 import type { TelegramBotDeps } from "../src/server/telegram-bot.ts";
 import type { InlineKeyboardMarkup } from "../src/server/telegram.ts";
@@ -35,6 +40,17 @@ const DAY = 86_400_000;
 const NOW = Date.now();
 const iso = (daysAgo: number) => new Date(NOW - daysAgo * DAY).toISOString();
 
+
+async function waitFor(cond: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const started = Date.now();
+  while (!cond()) {
+    if (Date.now() - started > timeoutMs) throw new Error("waitFor timeout");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
 before(() => {
   db.migrate();
   ensureSources();
@@ -94,6 +110,10 @@ test("自建站开启 TELEGRAM_INTERACTIVE 时启用交互 Bot 并生成合法�
   assert.equal(safeTelegramWebUrl("http://localhost:8788"), null);
   assert.equal(safeTelegramWebUrl("http://127.0.0.1:8788"), null);
   assert.equal(safeTelegramWebUrl("http://[::1]:8788"), null);
+  assert.equal(safeTelegramWebUrl("http://localhost.:8788"), null);
+  assert.equal(safeTelegramWebUrl("http://[::ffff:127.0.0.1]:8788"), null);
+  assert.equal(safeTelegramWebUrl("http://[::ffff:7f00:1]:8788"), null);
+  assert.equal(safeTelegramWebUrl("http://[::]:8788"), null);
   assert.equal(safeTelegramWebUrl("ftp://example.com"), null);
   assert.equal(safeTelegramWebUrl("not-a-url"), null);
   assert.equal(buildBatchFooterKeyboard("http://localhost:8788").inline_keyboard[0]?.length, 1);
@@ -101,6 +121,15 @@ test("自建站开启 TELEGRAM_INTERACTIVE 时启用交互 Bot 并生成合法�
   const footerWithWeb = buildBatchFooterKeyboard("https://radar.example.com");
   assert.equal(footerWithWeb.inline_keyboard[0]?.length, 2);
   assert.deepEqual(footerWithWeb.inline_keyboard[0]?.[1], { text: "🌐 打开工作台", url: "https://radar.example.com" });
+
+  const mutable = config as unknown as { enableScheduler: boolean; telegramInteractive: boolean };
+  mutable.enableScheduler = false;
+  assert.equal(telegramBotEnabled(), false, "ENABLE_SCHEDULER=false 时不得启用交互 Bot");
+  mutable.enableScheduler = true;
+  mutable.telegramInteractive = false;
+  assert.equal(telegramBotEnabled(), false);
+  mutable.telegramInteractive = true;
+  assert.equal(telegramBotEnabled(), true);
 });
 
 test("toggleSelfhostItemFeedback 正确切换点赞/收藏/不想看并保持 routes.ts 字段口径", () => {
@@ -355,6 +384,77 @@ test("pushInstant / flushBatch / runDaily 在开启交互时附带对应 inline_
       callback_data: "panel:open",
     });
 
+
+    // 多段攒批：只有最后一段附带偏好面板入口
+    push.resetPushQueueForTests();
+    for (let i = 0; i < 10; i += 1) {
+      const url = `https://example.com/b${i}/` + "x".repeat(600);
+      const row = db.run(
+        `INSERT INTO items (source_id, external_id, url, url_key, title, category, kind, score, is_free, obtain, ai_keep, status, summary, published_at, first_seen_at, last_seen_at)
+         VALUES ('linuxdo-welfare', ?, ?, ?, ?, 'software', 'freebie', 92, 1, 'free', 1, 'active', '', ?, ?, ?)`,
+        `tg-batch-${i}`,
+        url,
+        url,
+        `攒批福利 ${i}`,
+        nowIso,
+        nowIso,
+        nowIso,
+      );
+      const itemId = Number(row.lastInsertRowid);
+      db.run(
+        "INSERT INTO push_pending (item_id, source_id, payload, attempts, created_at) VALUES (?, ?, ?, 0, ?)",
+        itemId,
+        "linuxdo-welfare",
+        JSON.stringify({
+          item: {
+            id: itemId,
+            title: `攒批福利 ${i}`,
+            url,
+            score: 92,
+            codes: [],
+            expiresAt: null,
+            publishedAt: nowIso,
+            price: 0,
+            isFree: true,
+            aiKeep: true,
+            aiReason: null,
+            kind: "freebie",
+            category: "software",
+            obtain: "free",
+            summary: "",
+            canonicalId: null,
+          },
+          subHits: [],
+          route: null,
+          reason: "测试",
+        }),
+        nowIso,
+      );
+    }
+    const beforeBatch = requests.length;
+    const batchSent = await push.flushBatch(true);
+    assert.equal(batchSent, 10);
+    const batchRequests = requests.slice(beforeBatch).filter((r) => r.url.endsWith("/sendMessage"));
+    assert.ok(batchRequests.length >= 2, "10 条长正文应切成多段");
+    for (const r of batchRequests.slice(0, -1)) {
+      assert.equal((r.body as { reply_markup?: unknown }).reply_markup, undefined, "非末段不得带按钮");
+    }
+    const lastBatchBody = batchRequests.at(-1)!.body as { reply_markup?: InlineKeyboardMarkup };
+    assert.deepEqual(lastBatchBody.reply_markup?.inline_keyboard[0]?.[0], {
+      text: "🎛 我的偏好面板",
+      callback_data: "panel:open",
+    });
+
+    // 周报同样附带面板入口
+    const beforeWeekly = requests.length;
+    const weekly = await digest.runWeekly({ date: new Date(NOW), log: () => {} });
+    assert.equal(weekly.pushed, true);
+    const weeklyReq = requests.slice(beforeWeekly).filter((r) => r.url.endsWith("/sendMessage")).at(-1)!;
+    const weeklyBody = weeklyReq.body as { reply_markup?: InlineKeyboardMarkup };
+    assert.deepEqual(weeklyBody.reply_markup?.inline_keyboard[0]?.[0], {
+      text: "🎛 我的偏好面板",
+      callback_data: "panel:open",
+    });
     await telegram.answerTelegramCallback("cb-1", "完成");
     assert.match(requests.at(-1)!.url, /\/answerCallbackQuery$/);
     await telegram.editTelegramReplyMarkup("99887766", 10, buildItemFeedbackKeyboard(id, { liked: true }));
@@ -376,5 +476,169 @@ test("pushInstant / flushBatch / runDaily 在开启交互时附带对应 inline_
     );
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+
+test("AI 判定关闭的条目不能被 fb:h / undo 恢复，且不出现在最近不想看面板", async () => {
+  const id = makeItem("ai", "AI 判噪不应恢复");
+  const t = iso(0);
+  db.run("UPDATE items SET status = 'ignored', ignored_at = ?, ignored_by = 'ai' WHERE id = ?", t, id);
+
+  const toggleRes = toggleSelfhostItemFeedback(id, "h", t);
+  assert.equal(toggleRes.ok, false);
+  assert.match(toggleRes.toast, /AI 判定关闭/);
+  assert.equal(db.get<{ status: string }>("SELECT status FROM items WHERE id = ?", id)?.status, "ignored");
+  assert.equal(db.get<{ ignored_by: string | null }>("SELECT ignored_by FROM items WHERE id = ?", id)?.ignored_by, "ai");
+
+  const restoreRes = restoreSelfhostHiddenItem(id);
+  assert.equal(restoreRes.ok, false);
+  assert.equal(db.get<{ status: string }>("SELECT status FROM items WHERE id = ?", id)?.status, "ignored");
+  assert.doesNotMatch(renderRecentListPanel("hidden").text, /AI 判噪不应恢复/);
+
+  const { deps, calls } = createMockDeps("99887766");
+  await handleTelegramUpdate(
+    {
+      update_id: 201,
+      callback_query: { id: "cb-ai-hide", data: "fb:h:" + id, message: { message_id: 40, chat: { id: 99887766 } } },
+    },
+    deps,
+  );
+  assert.equal(db.get<{ status: string }>("SELECT status FROM items WHERE id = ?", id)?.status, "ignored");
+  assert.match(calls.answered.at(-1)?.text ?? "", /AI 判定关闭/);
+
+  await handleTelegramUpdate(
+    {
+      update_id: 202,
+      callback_query: { id: "cb-ai-undo", data: "undo:h:" + id, message: { message_id: 40, chat: { id: 99887766 } } },
+    },
+    deps,
+  );
+  assert.equal(db.get<{ status: string }>("SELECT status FROM items WHERE id = ?", id)?.status, "ignored");
+  assert.match(calls.answered.at(-1)?.text ?? "", /AI 判定关闭/);
+});
+
+test("公开站（SITE_MODE=public）禁用交互 Bot", () => {
+  const baseEnv = {
+    ...process.env,
+    DATABASE_PATH: ":memory:",
+    PUSH_CHANNEL: "telegram",
+    TELEGRAM_BOT_TOKEN: "123456:TEST_TOKEN_ABCDEFGHIJKLMNOP",
+    TELEGRAM_CHAT_ID: "99887766",
+    TELEGRAM_INTERACTIVE: "true",
+    ENABLE_SCHEDULER: "true",
+    NODE_ENV: "test",
+  };
+  const probe = (siteMode: string) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--no-warnings",
+        "--input-type=module",
+        "-e",
+        "const m = await import('./src/server/telegram-bot.ts'); console.log(String(m.telegramBotEnabled()));",
+      ],
+      { env: { ...baseEnv, SITE_MODE: siteMode }, encoding: "utf8", cwd: process.cwd() },
+    ).trim();
+  assert.equal(probe("public"), "false");
+  assert.equal(probe("selfhost"), "true");
+});
+
+test("startTelegramBot 从 settings 恢复 offset 并持久化已处理 update，停止后可重新启动", async () => {
+  db.run(
+    "INSERT INTO settings(key,value,updated_at) VALUES('telegram_bot_offset','10',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+    new Date().toISOString(),
+  );
+  const polls: number[] = [];
+  let abortedFetches = 0;
+  const origFetch = globalThis.fetch;
+  const origLog = console.log;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { offset?: number };
+    if (String(url).endsWith("/getUpdates")) {
+      polls.push(Number(body.offset ?? 0));
+      if (polls.length === 1) {
+        return new Response(
+          JSON.stringify({ ok: true, result: [{ update_id: 13, message: { message_id: 1, chat: { id: 111111 }, text: "/start" } }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return await new Promise<Response>((_, reject) => {
+        const onAbort = () => {
+          abortedFetches += 1;
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        if (init?.signal?.aborted) onAbort();
+        else init?.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  console.log = () => undefined;
+  try {
+    startTelegramBot();
+    await waitFor(() => polls.length >= 2);
+    assert.equal(polls[0], 10, "首轮 getUpdates 必须带持久化 offset");
+    assert.equal(polls[1], 14, "处理 update_id=13 后 offset 前进到 14");
+    assert.equal(
+      db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'telegram_bot_offset'")?.value,
+      "14",
+      "offset 必须落 settings 表，重启不重放",
+    );
+    stopTelegramBot();
+    await waitFor(() => abortedFetches >= 1);
+    await sleep(20);
+    const pollsBeforeRestart = polls.length;
+    startTelegramBot();
+    await waitFor(() => polls.length > pollsBeforeRestart);
+    assert.equal(polls.at(-1), 14, "重启后从持久化 offset 继续");
+    stopTelegramBot();
+    await waitFor(() => abortedFetches >= 2);
+  } finally {
+    stopTelegramBot();
+    globalThis.fetch = origFetch;
+    console.log = origLog;
+    db.run("DELETE FROM settings WHERE key = 'telegram_bot_offset'");
+  }
+});
+
+test("startTelegramBot 对 409 冲突有限次退避重试，持续冲突后自动停机", async () => {
+  db.run("DELETE FROM settings WHERE key = 'telegram_bot_offset'");
+  let getUpdatesCalls = 0;
+  const origFetch = globalThis.fetch;
+  const origWarn = console.warn;
+  const origError = console.error;
+  const origLog = console.log;
+  const warns: string[] = [];
+  const errors: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    if (String(url).endsWith("/getUpdates")) getUpdatesCalls += 1;
+    return new Response("conflict", { status: 409 });
+  }) as typeof fetch;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.join(" "));
+  };
+  console.error = (...args: unknown[]) => {
+    errors.push(args.join(" "));
+  };
+  console.log = () => undefined;
+  try {
+    startTelegramBot({ retryBaseMs: 1 });
+    startTelegramBot({ retryBaseMs: 1 });
+    await waitFor(() => errors.length === 1, 3_000);
+    assert.equal(getUpdatesCalls, 4, "首次 + 3 次 409 重试后停机（重复 start 被忽略）");
+    assert.equal(warns.length, 3);
+    assert.match(errors[0]!, /不可恢复错误/);
+    await sleep(30);
+    assert.equal(getUpdatesCalls, 4, "停机后不再轮询");
+  } finally {
+    stopTelegramBot();
+    globalThis.fetch = origFetch;
+    console.warn = origWarn;
+    console.error = origError;
+    console.log = origLog;
   }
 });

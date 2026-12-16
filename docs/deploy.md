@@ -81,6 +81,7 @@ docker compose --profile cf up -d --build
 | `TELEGRAM_BOT_TOKEN` | 留空 | Telegram Bot Token（`@BotFather` 获取） |
 | `TELEGRAM_CHAT_ID` | 留空 | 接收推送的个人/群组 Chat ID |
 | `TELEGRAM_PROXY` | 留空 | 仅用于 Telegram 推送的代理 |
+| `TELEGRAM_INTERACTIVE` | `false` | 自建站全局交互 Bot（内联反馈按钮 + `/prefs` 偏好面板）；需同时配好 Bot Token / Chat ID，且 `ENABLE_SCHEDULER` 不为 `false` |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 留空 | 首次启动默认 AI 参数，之后推荐在网页「AI 引擎」修改 |
 | `AI_PROTOCOL` | 留空 | 留空沿用 Chat Completions（`/chat/completions`）；`response` 用 Responses（`/responses`）；`anthropic` 用 Anthropic Messages（`/messages`）。基础地址保留 `/v1`，不含具体接口路径 |
 | `PROMPT_URL` / `PROMPT_EXTRA_URL` | 留空 | 云端提示词地址（system / extra），改口径不用发版，见 [AI 语义审核](ai.md#云端提示词) |
