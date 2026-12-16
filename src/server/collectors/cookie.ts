@@ -1,6 +1,6 @@
 import { config } from "../config.ts";
 import { all } from "../db.ts";
-import { BASE_SITE_KEYWORDS, getCookieSettings, siteKeyOfSource, type CookieSiteKey } from "../cookie-store.ts";
+import { BASE_SITE_KEYWORDS, getCookieSettings, isSafeCookiePair, siteKeyOfSource, type CookieSiteKey } from "../cookie-store.ts";
 import type { Collector, RawItem } from "./types.ts";
 
 function keywordsForSite(site: CookieSiteKey, maxKeywords = 4): string[] {
@@ -52,7 +52,8 @@ export const cookieIngestCollector: Collector = {
     if (!site) throw new Error(`未知登录态数据源: ${ctx.sourceId}`);
 
     const settings = getCookieSettings();
-    const cookies = settings.sites[site]?.cookies ?? [];
+    // 旧库存量可能带着未过滤的脏 Cookie（绕过 formatCookieHeader 写入），发给 runner 前再滤一次
+    const cookies = (settings.sites[site]?.cookies ?? []).filter((c) => isSafeCookiePair(c.name, c.value));
     if (!cookies.length) {
       throw new Error(`未配置 ${site} Cookie，请先在「数据源运维 → Cookie 托管」粘贴 Cookie，或使用本机回环/油猴回传`);
     }

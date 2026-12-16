@@ -81,11 +81,11 @@ const UNSAFE_COOKIE_NAME_RE = /[\u0000-\u001f\u007f\s;=]/;
 const UNSAFE_COOKIE_VALUE_RE = /[\u0000-\u001f\u007f;]/;
 const CTL_RE = /[\u0000-\u001f\u007f]/;
 
-function isSafeCookiePair(name: string, value: string): boolean {
+export function isSafeCookiePair(name: string, value: string): boolean {
   return Boolean(name && value) && !UNSAFE_COOKIE_NAME_RE.test(name) && !UNSAFE_COOKIE_VALUE_RE.test(value);
 }
 
-/** 安全組裝 HTTP Cookie Header，過濾任何含控制字元、換行或非法分隔符的條目。 */
+/** 安全组装 HTTP Cookie Header，过滤任何含控制字符、换行或非法分隔符的条目。 */
 export function formatCookieHeader(cookies: readonly ParsedCookie[]): string {
   return cookies
     .filter((c) => isSafeCookiePair(c.name, c.value))

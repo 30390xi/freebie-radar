@@ -34,7 +34,7 @@ function cookieHeader(): string {
     throw new Error("未配置 NGA Cookie，请在「数据源运维 → Cookie 托管」粘贴 ngaPassportUid / ngaPassportCid");
   }
   const now = Math.floor(Date.now() / 1000);
-  if (!cookies.some((c) => c.name === "guestJs")) return `${base}; guestJs=${now}`;
+  if (!/\bguestJs=/.test(base)) return `${base}; guestJs=${now}`;
   return base;
 }
 
