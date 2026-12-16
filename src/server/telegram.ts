@@ -70,8 +70,9 @@ export type TelegramUpdate = {
 
 /** 阻擋含路徑遍歷/查詢/片段/空白字元的 botToken，避免拼入 Telegram API URL 造成路徑注入。 */
 function assertSafeBotToken(token: string): void {
-  if (token && !/^[A-Za-z0-9:_-]+$/.test(token)) {
-    throw new Error("Bot Token 格式非法（不可含路徑、查詢或空白字元）");
+  if (!token || !/^[A-Za-z0-9:_-]+$/.test(token)) {
+    // 空 token 拼出的 /bot/... 打不到任何有效 Bot；抛带 4xx 的 TelegramHttpError，让调用方按永久失败一次收敛
+    throw new TelegramHttpError(400, "Bot Token 格式非法（不可为空或含路径、查询或空白字元）");
   }
 }
 

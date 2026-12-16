@@ -273,11 +273,14 @@ function alreadyBroadcast(userId: number, itemId: number, now: number): boolean 
 
 function rememberBroadcast(userId: number, itemId: number, now: number): void {
   let seen = recent.get(userId);
-  if (!seen) {
+  if (seen) {
+    // 活跃用户挪到队尾：淘汰按 LRU 丢最久没广播过的用户，不丢还在活跃的去重状态
+    recent.delete(userId);
+  } else {
     seen = new Map<number, number>();
-    recent.set(userId, seen);
   }
   seen.set(itemId, now);
+  recent.set(userId, seen);
   for (const [id, at] of seen) {
     if (now - at > RECENT_TTL_MS) seen.delete(id);
   }
@@ -286,16 +289,10 @@ function rememberBroadcast(userId: number, itemId: number, now: number): void {
     if (oldest.done) break;
     seen.delete(oldest.value);
   }
-  if (recent.size > MAX_RECENT_USERS) {
-    for (const [uid, map] of recent) {
-      for (const [id, at] of map) if (now - at > RECENT_TTL_MS) map.delete(id);
-      if (map.size === 0) recent.delete(uid);
-    }
-    while (recent.size > MAX_RECENT_USERS) {
-      const oldestUser = recent.keys().next();
-      if (oldestUser.done) break;
-      recent.delete(oldestUser.value);
-    }
+  while (recent.size > MAX_RECENT_USERS) {
+    const oldestUser = recent.keys().next();
+    if (oldestUser.done) break;
+    recent.delete(oldestUser.value);
   }
 }
 

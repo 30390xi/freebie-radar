@@ -899,7 +899,9 @@ async function deliverClaimedUserBatch(
   const pickedByDeliveryId = new Map(picked.map((p) => [p.deliveryId, p]));
 
   let sentCount = 0;
-  for (const segment of segments) {
+  let failedSegment = false;
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!;
     const segPicked = segment.itemIds.map((id) => pickedByDeliveryId.get(id)!);
     const segItemIds = segPicked.map((p) => p.item.id);
     const segDeliveryIds = segPicked.map((p) => p.deliveryId);
@@ -910,15 +912,27 @@ async function deliverClaimedUserBatch(
       for (const p of segPicked) broadcastPersonalPushSafely(user.userId, p.item);
       sentCount += segPicked.length;
     } catch (err) {
+      failedSegment = true;
       const msg = err instanceof Error ? err.message : String(err);
       logUserPush(user.userId, "batch", segItemIds, segment.text, false, msg, null);
       const permanent = isPermanentTelegramError(err);
-      settleDeliveries(segDeliveryIds, permanent ? "failed" : "queued");
+      const settleAs = permanent ? "failed" : "queued";
+      settleDeliveries(segDeliveryIds, settleAs);
+      // 后续段不再尝试：sendToUser 每次失败都会给 consecutive_fails 加 1，一轮只能计一次失败；
+      // 未发送的段留在 sending 会等满认领租期，这里显式收敛回 queued（永久失败则 failed）。
+      const restDeliveryIds = segments
+        .slice(i + 1)
+        .flatMap((seg) => seg.itemIds.map((id) => pickedByDeliveryId.get(id)!.deliveryId));
+      settleDeliveries(restDeliveryIds, settleAs);
       if (permanent) console.warn(`[user-push] 用户 ${user.userId} 命中永久失败（4xx，不再重试）: ${msg}`);
+      break;
     }
   }
   if (sentCount > 0) {
-    run("UPDATE user_push_configs SET last_flush_at = ? WHERE user_id = ?", new Date().toISOString(), user.userId);
+    // 有失败段时不更新 last_flush_at：失败段下一轮立刻重试，而不是再等一个 batchIntervalMin
+    if (!failedSegment) {
+      run("UPDATE user_push_configs SET last_flush_at = ? WHERE user_id = ?", new Date().toISOString(), user.userId);
+    }
     console.log(`[user-push] 用户 ${user.userId} 攒批推送 ${sentCount} 条${segments.length > 1 ? `（分 ${segments.length} 段）` : ""}`);
   }
   return sentCount;

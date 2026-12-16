@@ -247,19 +247,21 @@ export function buildPreferenceProfile(
   const revision = dbRevision();
   const key = buildCacheKey(userId, allowDigestFallback);
   const hit = cache.get(key);
-  if (hit && hit.revision === revision && Date.now() - hit.at < CACHE_TTL_MS) return hit.profile;
+  if (hit && hit.revision === revision && Date.now() - hit.at < CACHE_TTL_MS) {
+    // Map 迭代序即插入序：命中后删了重插，把最近使用的 key 挪到队尾（LRU）
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit.profile;
+  }
   const profile = computePreferenceProfile(userId, now, allowDigestFallback);
   const storedAt = Date.now();
+  cache.delete(key);
   cache.set(key, { revision, at: storedAt, profile });
-  if (cache.size > MAX_CACHE_ENTRIES) {
-    for (const [k, entry] of cache) {
-      if (storedAt - entry.at >= CACHE_TTL_MS) cache.delete(k);
-    }
-    while (cache.size > MAX_CACHE_ENTRIES) {
-      const oldest = cache.keys().next();
-      if (oldest.done) break;
-      cache.delete(oldest.value);
-    }
+  // 只淘汰最久未使用的条目（Map 队首），不再每次插入整表扫过期
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next();
+    if (oldest.done) break;
+    cache.delete(oldest.value);
   }
   return profile;
 }

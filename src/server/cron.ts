@@ -14,34 +14,52 @@ export function matchCron(expr: string, date: Date, utc = false): boolean {
   return parts.every((part, i) => matchField(part, get[i]!, ranges[i]![0], ranges[i]![1]));
 }
 
-export function matchField(field: string, value: number, min: number, max: number): boolean {
-  if (!field.trim()) return false;
+type FieldChunk = { start: number; end: number; step: number };
+
+/** 解析单个 cron 字段；任何语法/越界错误返回 null（校验与匹配共用同一份解析，避免口径漂移）。 */
+function parseField(field: string, min: number, max: number): FieldChunk[] | null {
+  if (!field.trim()) return null;
   const chunks = field.split(",");
   // 預檢所有片段：含空片段、多斜線或非法範圍一律視為無效表達式
   for (const chunk of chunks) {
-    if (!chunk.trim()) return false;
+    if (!chunk.trim()) return null;
     const slashParts = chunk.split("/");
-    if (slashParts.length > 2) return false;
+    if (slashParts.length > 2) return null;
   }
+  const parsed: FieldChunk[] = [];
   for (const chunk of chunks) {
     const [rangePart, stepPart] = chunk.split("/");
     const step = stepPart !== undefined ? Number(stepPart) : 1;
-    if (stepPart !== undefined && !stepPart.trim()) return false;
-    if (!Number.isInteger(step) || step <= 0) return false;
+    if (stepPart !== undefined && !stepPart.trim()) return null;
+    if (!Number.isInteger(step) || step <= 0) return null;
     let start = min;
     let end = max;
     if (rangePart !== "*") {
       const dashParts = rangePart!.split("-");
-      if (dashParts.length > 2 || dashParts.some((p) => !p.trim())) return false;
+      if (dashParts.length > 2 || dashParts.some((p) => !p.trim())) return null;
       const [a, b] = dashParts;
       start = Number(a);
       end = b === undefined ? (stepPart !== undefined ? max : start) : Number(b);
     }
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start > end || start < min || end > max) return false;
-    if (value < start || value > end) continue;
-    if ((value - start) % step === 0) return true;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start > end || start < min || end > max) return null;
+    parsed.push({ start, end, step });
   }
-  return false;
+  return parsed;
+}
+
+export function matchField(field: string, value: number, min: number, max: number): boolean {
+  const chunks = parseField(field, min, max);
+  if (!chunks) return false;
+  return chunks.some((c) => value >= c.start && value <= c.end && (value - c.start) % c.step === 0);
+}
+
+const CRON_RANGES: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
+
+/** 整份 5 段表达式是否合法；启动时用来拦住永远不匹配的配置（如周日写 7 的越界字段）。 */
+export function isValidCron(expr: string): boolean {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+  return parts.every((part, i) => parseField(part, CRON_RANGES[i]![0], CRON_RANGES[i]![1]) !== null);
 }
 
 
@@ -110,24 +128,37 @@ export function stopIntervalScheduler(): void {
 let timer: NodeJS.Timeout | null = null;
 let lastKey = "";
 
+const DEFAULT_COLLECT_CRON = "0 */2 * * *";
+const DEFAULT_DAILY_CRON = "30 8 * * *";
+
 export function startScheduler(task: { collect: () => Promise<unknown>; daily: () => Promise<unknown>; log?: (m: string) => void }): void {
   if (timer) return;
   const log = task.log ?? ((m: string) => console.log(m));
+  let collectCron = config.collectCron;
+  if (!isValidCron(collectCron)) {
+    log(`[cron] COLLECT_CRON="${collectCron}" 非法（5 段标准语法，周日 0-6），退回默认 "${DEFAULT_COLLECT_CRON}"`);
+    collectCron = DEFAULT_COLLECT_CRON;
+  }
+  let dailyCron = config.dailyCron;
+  if (!isValidCron(dailyCron)) {
+    log(`[cron] DAILY_CRON="${dailyCron}" 非法（5 段标准语法，周日 0-6），退回默认 "${DEFAULT_DAILY_CRON}"`);
+    dailyCron = DEFAULT_DAILY_CRON;
+  }
   timer = setInterval(() => {
     const now = new Date();
     const key = now.toISOString().slice(0, 16);
     if (key === lastKey) return;
     lastKey = key;
-    if (config.enableScheduler && matchCron(config.collectCron, now)) {
+    if (config.enableScheduler && matchCron(collectCron, now)) {
       log("[cron] 触发采集");
       task.collect().catch((e) => log(`[cron] 采集失败: ${String(e)}`));
     }
-    if (config.enableScheduler && matchCron(config.dailyCron, now)) {
+    if (config.enableScheduler && matchCron(dailyCron, now)) {
       log("[cron] 触发日报");
       task.daily().catch((e) => log(`[cron] 日报失败: ${String(e)}`));
     }
   }, 30_000);
-  log(`[cron] scheduler started collect="${config.collectCron}" daily="${config.dailyCron}"`);
+  log(`[cron] scheduler started collect="${collectCron}" daily="${dailyCron}"`);
 }
 
 export function stopScheduler(): void {
