@@ -81,6 +81,13 @@ function Toggle({
   );
 }
 
+/** 失焦/回车提交数值字段：空串或非法输入返回 null（回填当前值、不提交），避免 Number("") 夹到 min 误存。 */
+export function numericFieldOnBlur(raw: string): number | null {
+  if (raw.trim() === "") return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** 支持拖动滑杆（松手提交）与直接输入精确数值（失焦/回车提交）。 */
 function NumberField({
   label,
@@ -101,16 +108,22 @@ function NumberField({
   suffix?: string;
   onCommit: (v: number) => void;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(String(value));
   useEffect(() => {
-    setDraft(value);
+    setDraft(String(value));
   }, [value]);
 
   const clampAndCommit = (raw: number) => {
     const clamped = Math.min(Math.max(Number.isFinite(raw) ? Math.round(raw) : value, min), max);
-    setDraft(clamped);
+    setDraft(String(clamped));
     if (clamped !== value) onCommit(clamped);
   };
+  const commitInput = (raw: string) => {
+    const parsed = numericFieldOnBlur(raw);
+    if (parsed === null) { setDraft(String(value)); return; }
+    clampAndCommit(parsed);
+  };
+  const parsedDraft = draft.trim() === "" ? Number.NaN : Number(draft);
 
   return (
     <div className="rounded-lg border border-ink-200 bg-surface-hover px-3.5 py-2.5">
@@ -123,10 +136,10 @@ function NumberField({
             max={max}
             step={step}
             value={draft}
-            onChange={(e) => setDraft(Number(e.target.value))}
-            onBlur={(e) => clampAndCommit(Number(e.target.value))}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={(e) => commitInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") clampAndCommit(Number((e.target as HTMLInputElement).value));
+              if (e.key === "Enter") commitInput((e.target as HTMLInputElement).value);
             }}
             className="w-16 rounded-md border border-ink-200 bg-surface px-1.5 py-0.5 text-right font-mono text-[12px] font-semibold tabular-nums text-accent outline-none focus:border-brand"
           />
@@ -138,10 +151,10 @@ function NumberField({
         min={min}
         max={max}
         step={step}
-        value={Math.min(Math.max(draft, min), max)}
-        onChange={(e) => setDraft(Number(e.target.value))}
-        onPointerUp={() => clampAndCommit(draft)}
-        onKeyUp={() => clampAndCommit(draft)}
+        value={Number.isFinite(parsedDraft) ? Math.min(Math.max(parsedDraft, min), max) : value}
+        onChange={(e) => setDraft(e.target.value)}
+        onPointerUp={() => commitInput(draft)}
+        onKeyUp={() => commitInput(draft)}
         className="mt-2 w-full accent-brand"
       />
       {hint && <div className="mt-1 text-[11px] leading-snug text-ink-500">{hint}</div>}
