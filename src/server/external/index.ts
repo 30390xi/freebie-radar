@@ -40,10 +40,11 @@ export type ExternalEvent =
   | { type: "provider"; value: ProviderStatus }
   | { type: "done"; providers: number; hits: number; existing: number };
 
-function canonicalize(value: unknown): unknown {
+export function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
+    // 无原型对象：配置里的自有 "__proto__" 键必须保留为普通属性，普通 {} 赋值会触发原型 setter 丢字段
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
       sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
     }
@@ -52,7 +53,7 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-function hashConfig(obj: unknown): string {
+export function hashConfig(obj: unknown): string {
   const s = JSON.stringify(canonicalize(obj ?? {}));
   let h = 5381;
   for (let i = 0; i < s.length; i += 1) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
@@ -223,7 +224,7 @@ export async function searchExternal(
           label: provider.label,
           ok: false,
           hits: [],
-          error: err instanceof Error ? err.message : String(err),
+          error: redactSecrets(err instanceof Error ? err.message : String(err), cfg),
           elapsedMs: Date.now() - started,
         };
       }
@@ -284,23 +285,141 @@ export function deleteProvider(id: string): boolean {
   return true;
 }
 
-const SECRET_CONFIG_KEY_RE = /^(token|api[_-]?key|secret|password|access[_-]?token|refresh[_-]?token)$/i;
-const SECRET_HEADER_KEY_RE = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token)$/i;
+/** 键名/参数名命中即视为凭据：子串匹配，大小写不敏感；sig 已覆盖 signature。 */
+const SECRET_WORD_RE = /key|token|secret|password|auth|cookie|sig/i;
+const TEMPLATE_VALUE_RE = /\{\{[^}]*\}\}/;
+const URL_QUERY_KEYS = new Set(["url", "baseurl"]);
+
+function setOwn(out: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === "__proto__") Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+  else out[key] = value;
+}
+
+/** 敏感键的容器：结构保留，所有字符串叶子置空（auth: { token } 只清值，不破坏对象）。 */
+function blankStrings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(blankStrings);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) setOwn(out, key, blankStrings(raw));
+    return out;
+  }
+  return typeof value === "string" ? "" : value;
+}
+
+/** URL 查询串里敏感参数值置空；{{query}} 这类模板占位原样保留，非敏感参数不动。 */
+function scrubUrlQuery(url: string): string {
+  const hashAt = url.indexOf("#");
+  const hash = hashAt >= 0 ? url.slice(hashAt) : "";
+  const beforeHash = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const qAt = beforeHash.indexOf("?");
+  if (qAt < 0) return url;
+  const base = beforeHash.slice(0, qAt);
+  const parts = beforeHash.slice(qAt + 1).split("&").map((part) => {
+    const eq = part.indexOf("=");
+    if (eq < 0) return part;
+    const rawName = part.slice(0, eq);
+    const rawValue = part.slice(eq + 1);
+    if (!rawValue || TEMPLATE_VALUE_RE.test(rawValue)) return part;
+    let name = rawName;
+    try {
+      name = decodeURIComponent(rawName);
+    } catch {
+      /* 非法转义按原样匹配 */
+    }
+    return SECRET_WORD_RE.test(name) ? `${rawName}=` : part;
+  });
+  return `${base}?${parts.join("&")}${hash}`;
+}
+
+function scrubSecretsDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrubSecretsDeep);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_WORD_RE.test(key)) {
+        setOwn(out, key, raw && typeof raw === "object" ? blankStrings(raw) : typeof raw === "string" ? "" : raw);
+      } else if (typeof raw === "string" && URL_QUERY_KEYS.has(key.toLowerCase())) {
+        setOwn(out, key, scrubUrlQuery(raw));
+      } else {
+        setOwn(out, key, scrubSecretsDeep(raw));
+      }
+    }
+    return out;
+  }
+  return value;
+}
 
 /** 导出时清空凭据：导出的目的是分享源定义，不是分享你的 token。 */
 function scrubSecrets(cfg: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...cfg };
-  for (const key of Object.keys(out)) {
-    if (SECRET_CONFIG_KEY_RE.test(key)) out[key] = "";
+  return scrubSecretsDeep(cfg) as Record<string, unknown>;
+}
+
+function addSecretValue(out: Set<string>, value: string): void {
+  const trimmed = value.trim();
+  if (!trimmed) return;
+  out.add(trimmed);
+  const scheme = /^(?:Bearer|Basic|Token)\s+(.+)$/i.exec(trimmed);
+  if (scheme?.[1]?.trim()) out.add(scheme[1].trim());
+}
+
+function collectSecretLeaves(value: unknown, out: Set<string>): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectSecretLeaves(item, out));
+    return;
   }
-  const headers = out.headers;
-  if (headers && typeof headers === "object" && !Array.isArray(headers)) {
-    const clean: Record<string, unknown> = { ...(headers as Record<string, unknown>) };
-    for (const key of Object.keys(clean)) {
-      if (SECRET_HEADER_KEY_RE.test(key)) clean[key] = "";
+  if (value && typeof value === "object") {
+    Object.values(value as Record<string, unknown>).forEach((item) => collectSecretLeaves(item, out));
+    return;
+  }
+  if (typeof value === "string") addSecretValue(out, value);
+}
+
+function collectUrlSecrets(url: string, out: Set<string>): void {
+  const hashAt = url.indexOf("#");
+  const beforeHash = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const qAt = beforeHash.indexOf("?");
+  if (qAt < 0) return;
+  for (const part of beforeHash.slice(qAt + 1).split("&")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    const rawName = part.slice(0, eq);
+    const rawValue = part.slice(eq + 1);
+    if (!rawValue || TEMPLATE_VALUE_RE.test(rawValue)) continue;
+    let name = rawName;
+    try {
+      name = decodeURIComponent(rawName);
+    } catch {
+      /* 非法转义按原样匹配 */
     }
-    out.headers = clean;
+    if (!SECRET_WORD_RE.test(name)) continue;
+    addSecretValue(out, rawValue);
+    try {
+      addSecretValue(out, decodeURIComponent(rawValue));
+    } catch {
+      /* 保留原始值 */
+    }
   }
+}
+
+function collectSecretValues(value: unknown, out: Set<string>): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectSecretValues(item, out));
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (SECRET_WORD_RE.test(key)) collectSecretLeaves(raw, out);
+    else if (typeof raw === "string" && URL_QUERY_KEYS.has(key.toLowerCase())) collectUrlSecrets(raw, out);
+    else collectSecretValues(raw, out);
+  }
+}
+
+/** 对外错误/状态文本脱敏：把当前源配置里的敏感值替换成 ***，正常错误信息保留。 */
+export function redactSecrets(text: string, cfg: Record<string, unknown>): string {
+  const secrets = new Set<string>();
+  collectSecretValues(cfg, secrets);
+  let out = text;
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
   return out;
 }
 
@@ -439,6 +558,6 @@ export async function testProvider(id: string): Promise<{ ok: boolean; hits: num
     });
     return { ok: true, hits: hits.length, elapsedMs: Date.now() - started };
   } catch (err) {
-    return { ok: false, hits: 0, elapsedMs: Date.now() - started, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, hits: 0, elapsedMs: Date.now() - started, error: redactSecrets(err instanceof Error ? err.message : String(err), cfg) };
   }
 }
