@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { config, isPublicSite } from "./config.ts";
+import { isCloudMetadataAddress, isCloudMetadataHost } from "./cloud-metadata.ts";
 
 const blocked = new BlockList();
 for (const [network, prefix] of [
@@ -29,6 +30,7 @@ export function validateWebhookUrl(raw: string, allowPrivate = !isPublicSite && 
     throw new Error("Webhook 必须是无用户名、密码或片段的 HTTP(S) 地址");
   }
   const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (isCloudMetadataHost(host)) throw new Error("Webhook 不允许指向云端元数据地址");
   if (!allowPrivate && (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || (isIP(host) && !isPublicAddress(host)))) {
     throw new Error("Webhook 不允许访问本机、内网或保留地址");
   }
@@ -39,6 +41,9 @@ export type ResolvedAddress = { address: string; family: number };
 export async function resolveWebhookTarget(url: URL, resolver = lookup, allowPrivate = !isPublicSite && config.webhookAllowPrivate): Promise<ResolvedAddress> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await resolver(host, { all: true, verbatim: true });
+  if (addresses.some((a) => isCloudMetadataAddress(a.address))) {
+    throw new Error("Webhook 不允许指向云端元数据地址");
+  }
   if (!addresses.length || (!allowPrivate && addresses.some((a) => !isPublicAddress(a.address)))) {
     throw new Error("Webhook 域名解析到了内网或保留地址");
   }

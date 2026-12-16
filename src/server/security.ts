@@ -133,8 +133,6 @@ export function registerSecurity(app: Hono): void {
   });
   let inFlight = 0;
   app.use("/api/*", async (c, next) => {
-    // App 推送 WebSocket 长连接自有连接数上限，豁免于 16 槽位短请求并发池
-    if (c.req.path === "/api/push/ws") return next();
     if (inFlight >= 16) { c.header("Retry-After", "5"); return c.json({ error: "服务繁忙，请稍后重试" }, 429); }
     inFlight += 1;
     try { await next(); } finally { inFlight -= 1; }

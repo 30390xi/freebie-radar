@@ -188,7 +188,7 @@ async function readBoundedResponse(res: Response, maxBytes: number): Promise<Buf
 }
 
 
-export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?: number; userAgent?: string; maxResponseBytes?: number } = {}): HttpClient {
+export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?: number; userAgent?: string; maxResponseBytes?: number; disableCurl?: boolean } = {}): HttpClient {
   const proxy = options.proxy ?? "";
   const timeoutMs = options.timeoutMs ?? config.fetchTimeoutMs;
   const gapMs = options.gapMs ?? config.minRequestGapMs;
@@ -213,7 +213,7 @@ export function createHttp(options: { proxy?: string; timeoutMs?: number; gapMs?
     const startedAt = Date.now();
 
     const maxBytes = Math.max(1, opts.maxResponseBytes ?? defaultMaxBytes);
-    if (CURL_OK) {
+    if (CURL_OK && !options.disableCurl) {
       try {
         return await viaCurl(url, { ...opts, maxResponseBytes: maxBytes }, timeout, proxy);
       } catch (err) {
