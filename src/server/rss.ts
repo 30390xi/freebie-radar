@@ -170,7 +170,7 @@ export function buildRssXml(items: readonly RssItem[], opts: RssFeedOptions): st
     const pubDate = pub ? new Date(pub) : null;
     body.push("<item>");
     body.push(`<title>${escapeXml(item.title)}</title>`);
-    body.push(`<link>${escapeXml(item.url)}</link>`);
+    if (/^https?:\/\//i.test(item.url)) body.push(`<link>${escapeXml(item.url)}</link>`);
     body.push(`<guid isPermaLink="false">radar-${item.id}</guid>`);
     if (pubDate && !Number.isNaN(pubDate.getTime())) body.push(`<pubDate>${pubDate.toUTCString()}</pubDate>`);
     body.push(`<category>${escapeXml(CATEGORY_LABEL[item.category ?? "other"] ?? "其它")}</category>`);

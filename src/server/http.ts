@@ -76,14 +76,42 @@ const CURL_OK = (() => {
   }
 })();
 
-async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy = ""): Promise<HttpResponse> {
+const CREDENTIAL_HEADERS = new Set(["cookie", "authorization", "x-api-key", "proxy-authorization"]);
+const CTL_OR_NEWLINE_RE = /[\r\n\0]/;
+
+export function buildCurlArgs(
+  url: string,
+  opts: FetchOptions,
+  timeoutMs: number,
+  proxy = "",
+): string[] {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("无效的 HTTP URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`不支持的协议: ${parsed.protocol}`);
+  }
+  const method = opts.method ?? "GET";
+  if (CTL_OR_NEWLINE_RE.test(method) || !/^[A-Z]+$/.test(method)) {
+    throw new Error(`无效的 HTTP 方法: ${method}`);
+  }
+
   // 先把默认头与调用方头合并（键统一小写、后写覆盖先写），再一次性交给 curl。
   // 之前是"固定 -H 两个头 + 再 append opts.headers"，同一个头会出现两次：
   // GitHub 的 token 端点在收到两个 accept 时返回 application/x-www-form-urlencoded，
   // 而不是 application/json，导致 json() 里的 JSON.parse 直接失败（登录 #login-failed）。
   const headers: Record<string, string> = {};
+  let hasCredentials = false;
   const setHeader = (k: string, v: string) => {
-    headers[k.toLowerCase()] = v;
+    if (CTL_OR_NEWLINE_RE.test(k) || CTL_OR_NEWLINE_RE.test(v)) {
+      throw new Error(`HTTP 请求头包含非法控制字符: ${k}`);
+    }
+    const lower = k.toLowerCase();
+    if (CREDENTIAL_HEADERS.has(lower) && v.trim()) hasCredentials = true;
+    headers[lower] = v;
   };
   setHeader("user-agent", DEFAULT_UA);
   setHeader("accept-language", "zh-CN,zh;q=0.9,en;q=0.8");
@@ -93,17 +121,29 @@ async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy
   const args = [
     "-sS",
     "--compressed",
+    "--globoff",
+    "--proto",
+    "=http,https",
+    "--proto-redir",
+    "=http,https",
     "--max-time",
     String(Math.max(1, Math.round(timeoutMs / 1000))),
     "-w",
     "\n__STATUS__%{http_code}\n__CT__%{content_type}\n__URL__%{url_effective}",
   ];
-  if (opts.redirect !== "manual") args.push("-L", "--max-redirs", "5");
+  // 携带 Cookie / Authorization 等凭据头时，若未显式允许，禁止 curl -L 自动跟跳转以防跨站泄密
+  const followRedirects = opts.redirect === "follow" || (opts.redirect !== "manual" && !hasCredentials);
+  if (followRedirects) args.push("-L", "--max-redirs", "5");
   if (proxy) args.push("-x", proxy);
-  if ((opts.method ?? "GET") !== "GET") args.push("-X", opts.method!);
+  if (method !== "GET") args.push("-X", method);
   for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
   if (opts.body) args.push("--data-raw", opts.body);
-  args.push(url);
+  args.push("--", url);
+  return args;
+}
+
+async function viaCurl(url: string, opts: FetchOptions, timeoutMs: number, proxy = ""): Promise<HttpResponse> {
+  const args = buildCurlArgs(url, opts, timeoutMs, proxy);
 
   const maxBytes = Math.max(1, opts.maxResponseBytes ?? MAX_HTTP_RESPONSE_BYTES);
   const hardLimit = maxBytes + 4096;

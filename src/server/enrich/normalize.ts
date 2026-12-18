@@ -16,6 +16,7 @@ export function normalizeUrl(input: string, base?: string): string {
   } catch {
     return raw;
   }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "";
   u.hash = "";
   u.hostname = u.hostname.toLowerCase();
   const keep: [string, string][] = [];
