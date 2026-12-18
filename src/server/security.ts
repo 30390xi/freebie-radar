@@ -121,7 +121,7 @@ export function registerSecurity(app: Hono): void {
     }
     if (config.rateLimitEnabled && path !== "/health") {
       const ip = clientAddress(c);
-      const expensive = ["/api/export", "/api/hot", "/api/stats"].includes(path) || Boolean(query.search) || path.endsWith("/related") || path.endsWith("/preview") || path.endsWith("/block-rules");
+      const expensive = ["/api/export", "/api/hot", "/api/stats", "/api/external/search"].includes(path) || Boolean(query.search) || path.endsWith("/related") || path.endsWith("/preview") || path.endsWith("/block-rules");
       const auth = path.startsWith("/api/auth/") && path !== "/api/auth/me";
       const bucket = writing ? "write" : auth ? "auth" : expensive ? "expensive" : "read";
       const max = writing ? 60 : auth ? 30 : expensive ? 30 : 240;
@@ -134,10 +134,25 @@ export function registerSecurity(app: Hono): void {
     return next();
   });
   let inFlight = 0;
+  const inFlightByIp = new Map<string, number>();
+  const MAX_INFLIGHT_PER_IP = 4;
   app.use("/api/*", async (c, next) => {
-    if (inFlight >= 16) { c.header("Retry-After", "5"); return c.json({ error: "服务繁忙，请稍后重试" }, 429); }
+    const ip = clientAddress(c);
+    const ipCount = inFlightByIp.get(ip) ?? 0;
+    if (inFlight >= 16 || ipCount >= MAX_INFLIGHT_PER_IP) {
+      c.header("Retry-After", "5");
+      return c.json({ error: "服务繁忙，请稍后重试" }, 429);
+    }
     inFlight += 1;
-    try { await next(); } finally { inFlight -= 1; }
+    inFlightByIp.set(ip, ipCount + 1);
+    try {
+      await next();
+    } finally {
+      inFlight -= 1;
+      const cur = (inFlightByIp.get(ip) ?? 1) - 1;
+      if (cur <= 0) inFlightByIp.delete(ip);
+      else inFlightByIp.set(ip, cur);
+    }
   });
   // Admission happens before buffering, so slow uploads cannot allocate unbounded bodies.
   app.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.json({ error: "请求体超过 2 MB 上限" }, 413) }));

@@ -128,14 +128,19 @@ function writeCache(provider: string, qKey: string, hits: ExternalHit[]): void {
 }
 
 /** 外部链接命中库内条目时回填 id —— 这是两条通路唯一允许的交叉点。 */
-function attachExisting(hits: ExternalHit[]): number {
+function attachExisting(hits: ExternalHit[], hiddenCategories: readonly string[] = []): number {
+  for (const hit of hits) hit.existingItemId = null;
   const keys = hits.map((h) => urlKey(h.url)).filter((k) => k.length >= 6);
   if (!keys.length) return 0;
   const uniq = [...new Set(keys)];
   const marks = uniq.map(() => "?").join(",");
+  const hiddenSql = hiddenCategories.length
+    ? ` AND COALESCE(category, 'other') NOT IN (${hiddenCategories.map(() => "?").join(",")})`
+    : "";
   const rows = all<{ id: number; url_key: string }>(
-    `SELECT id, url_key FROM items WHERE status = 'active' AND url_key IN (${marks})`,
+    `SELECT id, url_key FROM items WHERE status = 'active' AND deleted_at IS NULL AND url_key IN (${marks})${hiddenSql}`,
     ...uniq,
+    ...hiddenCategories,
   );
   if (!rows.length) return 0;
   const byKey = new Map(rows.map((r) => [r.url_key, r.id]));
@@ -153,11 +158,19 @@ function attachExisting(hits: ExternalHit[]): number {
  * 每个源各自 createHttp：createHttp 内的 gap 是串行的，共用一个 client 会把并发扇出变成排队。
  */
 export async function searchExternal(
-  opts: { query: string; limit?: number; providerIds?: string[]; skipCache?: boolean },
+  opts: {
+    query: string;
+    limit?: number;
+    providerIds?: string[];
+    skipCache?: boolean;
+    hiddenCategories?: readonly string[];
+    signal?: AbortSignal;
+  },
   emit: (ev: ExternalEvent) => Promise<void> | void,
 ): Promise<void> {
   const query = opts.query.trim();
-  if (!query) return;
+  if (!query || opts.signal?.aborted) return;
+  const hiddenCategories = opts.hiddenCategories ?? [];
   const all_ = listProviders().filter((p) => !opts.providerIds?.length || opts.providerIds.includes(p.provider.id));
   if (!all_.length) {
     await emit({ type: "done", providers: 0, hits: 0, existing: 0 });
@@ -173,25 +186,28 @@ export async function searchExternal(
 
   await Promise.all(
     all_.map(async ({ provider, timeoutMs, config: cfg }) => {
+      if (opts.signal?.aborted) return;
       const started = Date.now();
       let status: ProviderStatus;
       const providerQKey = `${normalizedQuery}|${perProvider}|${hashConfig(cfg)}|r${CACHE_KEY_REVISION}`;
       const cached = opts.skipCache ? null : readCache(provider.id, providerQKey);
       if (cached) {
-        const existing = attachExisting(cached.hits);
+        const existing = attachExisting(cached.hits, hiddenCategories);
         hitCount += cached.hits.length;
         existingCount += existing;
-        await emit({
-          type: "provider",
-          value: {
-            provider: provider.id,
-            label: provider.label,
-            ok: true,
-            hits: cached.hits,
-            cached: true,
-            elapsedMs: Date.now() - started,
-          },
-        });
+        if (!opts.signal?.aborted) {
+          await emit({
+            type: "provider",
+            value: {
+              provider: provider.id,
+              label: provider.label,
+              ok: true,
+              hits: cached.hits,
+              cached: true,
+              elapsedMs: Date.now() - started,
+            },
+          });
+        }
         return;
       }
       try {
@@ -209,8 +225,12 @@ export async function searchExternal(
           log: () => {},
         });
         const trimmed = hits.slice(0, perProvider);
-        const existing = attachExisting(trimmed);
-        writeCache(provider.id, providerQKey, trimmed);
+        writeCache(
+          provider.id,
+          providerQKey,
+          trimmed.map((h) => ({ ...h, existingItemId: null })),
+        );
+        const existing = attachExisting(trimmed, hiddenCategories);
         hitCount += trimmed.length;
         existingCount += existing;
         status = {
@@ -230,11 +250,15 @@ export async function searchExternal(
           elapsedMs: Date.now() - started,
         };
       }
-      await emit({ type: "provider", value: status });
+      if (!opts.signal?.aborted) {
+        await emit({ type: "provider", value: status });
+      }
     }),
   );
 
-  await emit({ type: "done", providers: all_.length, hits: hitCount, existing: existingCount });
+  if (!opts.signal?.aborted) {
+    await emit({ type: "done", providers: all_.length, hits: hitCount, existing: existingCount });
+  }
 }
 
 /** 管理面板用：列出全部源（含未启用），绝不暴露 config 原文里的 token 之外的敏感项由调用方决定。 */

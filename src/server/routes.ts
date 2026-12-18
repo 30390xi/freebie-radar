@@ -3554,34 +3554,49 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
   });
 
   /* ---- 个人屏蔽词 ---- */
+  const userBlockRuleStatsCache = new Map<string, { enriched: Array<Omit<BlockRule, "enabled"> & { enabled: boolean; hits: number }>; totalBlocked: number }>();
+  const USER_BLOCK_STATS_CACHE_MAX = 256;
+
   app.get("/api/me/block-rules", (c) => {
     const userId = currentUserId(c);
     const rules = all<BlockRule>(
       "SELECT id, pattern, mode, scope, enabled, created_at FROM user_block_rules WHERE user_id = ? ORDER BY id DESC",
       userId,
     );
-    const activeItems = all<{ id: number; source_id: string; title: string; summary: string | null }>(
-      "SELECT id, source_id, title, summary FROM items WHERE status = 'active'",
-    );
-    const enriched = rules.map((r) => {
-      const matcher = r.mode === "regex" ? () => false : compileRule(r);
-      let hits = 0;
-      for (const it of activeItems) {
-        if (matcher(it.title + " " + (it.summary ?? ""), it.source_id)) hits += 1;
-      }
-      return { ...r, enabled: r.enabled === 1 && r.mode !== "regex", hits };
-    });
-    const enabledRules = rules.filter((r) => r.enabled === 1 && r.mode !== "regex");
-    let totalBlocked = 0;
-    if (enabledRules.length) {
-      const matchers = enabledRules.map((r) => compileRule(r));
+    const rulesSig = rules.map((r) => `${r.id}:${r.enabled}:${r.mode}:${r.scope}:${r.pattern}`).join("|");
+    const cacheKey = `${userId}:${dbRevision()}:${rulesSig}`;
+    let stats = userBlockRuleStatsCache.get(cacheKey);
+    if (!stats) {
+      const activeItems = all<{ id: number; source_id: string; title: string; summary: string | null }>(
+        "SELECT id, source_id, title, summary FROM items WHERE status = 'active' AND deleted_at IS NULL",
+      );
+      const compiled = rules.map((r) => ({
+        rule: r,
+        active: r.enabled === 1 && r.mode !== "regex",
+        matcher: r.mode === "regex" ? () => false : compileRule(r),
+        hits: 0,
+      }));
+      let totalBlocked = 0;
       for (const it of activeItems) {
         const text = it.title + " " + (it.summary ?? "");
-        if (matchers.some((m) => m(text, it.source_id))) totalBlocked += 1;
+        let itemBlocked = false;
+        for (const entry of compiled) {
+          if (entry.matcher(text, it.source_id)) {
+            entry.hits += 1;
+            if (entry.active) itemBlocked = true;
+          }
+        }
+        if (itemBlocked) totalBlocked += 1;
       }
+      stats = {
+        enriched: compiled.map(({ rule, active, hits }) => ({ ...rule, enabled: active, hits })),
+        totalBlocked,
+      };
+      if (userBlockRuleStatsCache.size >= USER_BLOCK_STATS_CACHE_MAX) userBlockRuleStatsCache.clear();
+      userBlockRuleStatsCache.set(cacheKey, stats);
     }
     const cfg = getUserPushConfig(userId);
-    return c.json({ rules: enriched, totalBlocked, presets: PRESET_NOISE_PATTERNS, useGlobalBlocks: cfg.useGlobalBlocks });
+    return c.json({ rules: stats.enriched, totalBlocked: stats.totalBlocked, presets: PRESET_NOISE_PATTERNS, useGlobalBlocks: cfg.useGlobalBlocks });
   });
 
   app.post("/api/me/block-rules", async (c) => {
@@ -4165,6 +4180,9 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     }
   });
 
+  let externalInFlight = 0;
+  const MAX_EXTERNAL_INFLIGHT = 8;
+
   app.get("/api/external/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim();
     if (!q) return c.json({ error: "缺少关键词" }, 400);
@@ -4177,18 +4195,34 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
       c.header("Retry-After", String(wait));
       return c.json({ error: `外部检索过于频繁，请 ${wait} 秒后重试`, retryAfter: wait }, 429);
     }
+    if (externalInFlight >= MAX_EXTERNAL_INFLIGHT) {
+      c.header("Retry-After", "5");
+      return c.json({ error: "外部检索并发已满，请稍后重试" }, 429);
+    }
     const providerIds = (c.req.query("providers") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const skipCache = c.req.query("refresh") === "1";
+    const hiddenCategories = guestHiddenClause({ publicMode: id.siteMode === "public", userId: id.user?.id ?? null })?.params ?? [];
+    externalInFlight += 1;
     return streamSSE(c, async (sse) => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 45_000);
+      timer.unref();
+      sse.onAbort(() => ac.abort());
       try {
-        await searchExternal({ query: q, limit: 80, providerIds, skipCache }, async (ev) => {
+        await searchExternal({ query: q, limit: 80, providerIds, skipCache, hiddenCategories, signal: ac.signal }, async (ev) => {
+          if (ac.signal.aborted) return;
           await sse.writeSSE({ data: JSON.stringify(ev) });
         });
       } catch (err) {
-        await sse.writeSSE({
-          event: "error",
-          data: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
-        });
+        if (!ac.signal.aborted) {
+          await sse.writeSSE({
+            event: "error",
+            data: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+        externalInFlight = Math.max(0, externalInFlight - 1);
       }
     });
   });
