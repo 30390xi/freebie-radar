@@ -178,11 +178,30 @@ export const githubConfigured = Boolean(config.githubClientId && config.githubCl
 /** 本地模拟登录：只在非生产环境且显式开启时可用 */
 export const devMockEnabled = config.authDevMock && process.env.NODE_ENV === "development";
 
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
+}
+
+export function computeAdminLocked(opts: {
+  isPublicSite: boolean;
+  nodeEnv?: string;
+  host: string;
+  adminToken: string;
+}): boolean {
+  return (opts.isPublicSite || opts.nodeEnv === "production" || !isLoopbackHost(opts.host)) && !opts.adminToken;
+}
+
 /**
- * 公开站及生产环境未配 ADMIN_TOKEN 时管理区必须锁死。
- * 非生产自建站保持向后兼容；默认监听回环地址。
+ * 公开站、生产环境或监听非回环地址时，未配 ADMIN_TOKEN 则管理区必须锁死。
+ * 非生产且仅监听回环地址的自建站保持向后兼容。
  */
-export const adminLocked = (isPublicSite || process.env.NODE_ENV === "production") && !config.adminToken;
+export const adminLocked = computeAdminLocked({
+  isPublicSite,
+  nodeEnv: process.env.NODE_ENV,
+  host: config.host,
+  adminToken: config.adminToken,
+});
 
 export const aiEnabled = Boolean(config.aiBaseUrl && config.aiModel);
 export const pushEnabled = config.pushChannel !== "none" && Boolean(config.telegramBotToken && config.telegramChatId);

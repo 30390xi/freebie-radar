@@ -7,9 +7,10 @@
 //   node scripts/pw-collect.mjs xhs              # 仅跑小红书
 
 import { chromium } from "playwright";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 try { process.loadEnvFile(fileURLToPath(new URL("../.env", import.meta.url))); } catch { /* 没有 .env 时忽略 */ }
@@ -21,6 +22,7 @@ const CDP_URL = (process.env.CDP_URL || "").trim();
 const MAX_KEYWORDS = Math.min(Math.max(Number(process.env.MAX_KEYWORDS || 10), 2), 20);
 const HELPER_HOST = process.env.HELPER_HOST || "127.0.0.1";
 const HELPER_PORT = Number(process.env.HELPER_PORT || 18789);
+const HELPER_TOKEN = (process.env.HELPER_TOKEN || randomBytes(24).toString("hex")).trim();
 const COLLECT_INTERVAL_MIN = Math.max(Number(process.env.COLLECT_INTERVAL_MIN || 0), 0);
 
 const BASE_KEYWORDS = {
@@ -308,11 +310,32 @@ async function interactiveLoginAndCollect(site, { server, token }) {
   }
 }
 
-function safeReturnUrl(raw, site) {
-  if (!raw) return "";
+export function escapeHtml(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function originOf(rawUrl) {
+  try { return new URL(rawUrl).origin; } catch { return ""; }
+}
+
+function tokenMatches(given, expected) {
+  if (!given || !expected) return false;
+  const a = Buffer.from(given, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function safeReturnUrl(raw, site, allowedOrigin = originOf(DEFAULT_SERVER)) {
+  if (!raw || !allowedOrigin) return "";
   try {
     const u = new URL(raw);
     if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (u.origin !== allowedOrigin) return "";
     u.searchParams.set("login_ok", site);
     return u.toString();
   } catch {
@@ -320,24 +343,46 @@ function safeReturnUrl(raw, site) {
   }
 }
 
-function renderHtml(title, bodyHtml, redirectTo = "") {
-  const meta = redirectTo ? `<meta http-equiv="refresh" content="1;url=${redirectTo.replace(/"/g, "&quot;")}" />` : "";
-  const script = redirectTo ? `<script>setTimeout(()=>location.replace(${JSON.stringify(redirectTo)}),800)</script>` : "";
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title>${meta}<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px 32px;max-width:460px;box-shadow:0 6px 24px rgba(15,23,42,.06)}h2{margin:0 0 10px;font-size:18px}p{margin:6px 0;color:#475569;font-size:14px;line-height:1.6}a{color:#2563eb;text-decoration:none;font-weight:500}</style></head><body><div class="card">${bodyHtml}</div>${script}</body></html>`;
+export function renderHtml(title, bodyHtml, redirectTo = "") {
+  const safeRedirect = redirectTo ? escapeHtml(redirectTo) : "";
+  const safeRedirectJs = redirectTo ? JSON.stringify(redirectTo).replace(/</g, "\\u003c") : "";
+  const meta = safeRedirect ? `<meta http-equiv="refresh" content="1;url=${safeRedirect}" />` : "";
+  const script = safeRedirectJs ? `<script>setTimeout(()=>location.replace(${safeRedirectJs}),800)</script>` : "";
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${meta}<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px 32px;max-width:460px;box-shadow:0 6px 24px rgba(15,23,42,.06)}h2{margin:0 0 10px;font-size:18px}p{margin:6px 0;color:#475569;font-size:14px;line-height:1.6}a{color:#2563eb;text-decoration:none;font-weight:500}</style></head><body><div class="card">${bodyHtml}</div>${script}</body></html>`;
 }
 
 let busy = false;
 
-function startLoopbackServer() {
-  const srv = createServer(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+export function createLoopbackHandler(deps = {}) {
+  const defaultServer = (deps.defaultServer ?? DEFAULT_SERVER).replace(/\/+$/, "");
+  const defaultToken = (deps.defaultToken ?? DEFAULT_TOKEN).trim();
+  const helperToken = (deps.helperToken ?? HELPER_TOKEN).trim();
+  const helperHost = deps.helperHost ?? HELPER_HOST;
+  const helperPort = deps.helperPort ?? HELPER_PORT;
+  const allowedOrigin = originOf(defaultServer);
+  const doInteractiveLogin = deps.interactiveLoginAndCollect ?? interactiveLoginAndCollect;
+  const doRunJobs = deps.runJobs ?? runJobs;
+  let localBusy = false;
+
+  return async (req, res) => {
+    const reqOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+    if (reqOrigin) {
+      if (reqOrigin !== allowedOrigin) {
+        res.writeHead(403, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "forbidden origin" }));
+        return;
+      }
+      res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Helper-Token");
+    }
     if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
 
-    const u = new URL(req.url || "/", `http://${HELPER_HOST}:${HELPER_PORT}`);
+    const u = new URL(req.url || "/", `http://${helperHost}:${helperPort}`);
     if (u.pathname === "/status") {
       res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ ok: true, mode: "loopback-helper", busy, sites: Object.keys(SOURCE_IDS), hasDefaultToken: Boolean(DEFAULT_TOKEN) }));
+      res.end(JSON.stringify({ ok: true, mode: "loopback-helper", busy: localBusy || busy, sites: Object.keys(SOURCE_IDS), hasDefaultToken: Boolean(defaultToken) }));
       return;
     }
 
@@ -345,64 +390,78 @@ function startLoopbackServer() {
       const site = u.searchParams.get("site") || "xhs";
       if (!LOGIN_URLS[site]) {
         res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
-        res.end(renderHtml("参数错误", `<h2>不支持的站点：${site}</h2>`));
+        res.end(renderHtml("参数错误", `<h2>不支持的站点：${escapeHtml(site)}</h2>`));
         return;
       }
-      if (busy) {
+      if (localBusy || busy) {
         res.writeHead(409, { "content-type": "text/html; charset=utf-8" });
         res.end(renderHtml("任务进行中", "<h2>已有登录或采集窗口正在运行</h2><p>请先完成或关闭当前浏览器窗口后再试。</p>"));
         return;
       }
-      const server = (u.searchParams.get("server") || DEFAULT_SERVER).replace(/\/+$/, "");
-      const token = (u.searchParams.get("token") || DEFAULT_TOKEN).trim();
-      const back = safeReturnUrl(u.searchParams.get("return_to") || "", site);
+      const back = safeReturnUrl(u.searchParams.get("return_to") || "", site, allowedOrigin);
 
-      busy = true;
+      localBusy = true;
       try {
-        const result = await interactiveLoginAndCollect(site, { server, token });
+        const result = await doInteractiveLogin(site, { server: defaultServer, token: defaultToken });
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        const link = back ? `<p><a href="${back.replace(/"/g, "&quot;")}">立即返回白嫖雷达</a></p>` : "";
+        const link = back ? `<p><a href="${escapeHtml(back)}">立即返回白嫖雷达</a></p>` : "";
         res.end(renderHtml(
           "登录并采集完成",
-          `<h2>已完成 ${site} 登录与公开帖子采集</h2><p>Cookie 仅保存在本机目录，未向服务器上传。浏览器已自动关闭释放内存。</p><p>回传结果：<code>${JSON.stringify(result)}</code></p>${link}`,
+          `<h2>已完成 ${escapeHtml(site)} 登录与公开帖子采集</h2><p>Cookie 仅保存在本机目录，未向服务器上传。浏览器已自动关闭释放内存。</p><p>回传结果：<code>${escapeHtml(JSON.stringify(result))}</code></p>${link}`,
           back,
         ));
       } catch (err) {
         res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
-        res.end(renderHtml("登录未完成", `<h2>${site} 登录/采集未完成</h2><p>${String(err)}</p><p><a href="javascript:history.back()">返回上一页</a></p>`));
+        res.end(renderHtml("登录未完成", `<h2>${escapeHtml(site)} 登录/采集未完成</h2><p>${escapeHtml(String(err))}</p><p><a href="javascript:history.back()">返回上一页</a></p>`));
       } finally {
-        busy = false;
+        localBusy = false;
       }
       return;
     }
 
-    if (u.pathname === "/collect" && (req.method === "POST" || req.method === "GET")) {
-      if (busy) {
+    if (u.pathname === "/collect") {
+      if (req.method !== "POST") {
+        res.writeHead(405, { "content-type": "application/json; charset=utf-8", Allow: "POST" });
+        res.end(JSON.stringify({ ok: false, error: "method not allowed" }));
+        return;
+      }
+      const givenToken = typeof req.headers["x-helper-token"] === "string" ? req.headers["x-helper-token"].trim() : "";
+      if (!tokenMatches(givenToken, helperToken)) {
+        res.writeHead(401, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+        return;
+      }
+      if (localBusy || busy) {
         res.writeHead(409, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: "busy" }));
         return;
       }
       const site = u.searchParams.get("site");
       const jobs = site && SOURCE_IDS[site] ? [site] : ["zhihu", "xhs", "xiaoheihe"];
-      const server = (u.searchParams.get("server") || DEFAULT_SERVER).replace(/\/+$/, "");
-      const token = (u.searchParams.get("token") || DEFAULT_TOKEN).trim();
-      busy = true;
+      localBusy = true;
       try {
-        const summary = await runJobs(jobs, { headless: true, server, token });
+        const summary = await doRunJobs(jobs, { headless: true, server: defaultServer, token: defaultToken });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, summary }));
       } finally {
-        busy = false;
+        localBusy = false;
       }
       return;
     }
 
     res.writeHead(404, { "content-type": "text/plain" });
     res.end("Freebie Radar Loopback Helper");
-  });
+  };
+}
+
+function startLoopbackServer() {
+  const srv = createServer(createLoopbackHandler());
 
   srv.listen(HELPER_PORT, HELPER_HOST, () => {
-    console.log(`[pw-helper] listening on http://${HELPER_HOST}:${HELPER_PORT} (Cookie 仅留本机: ${PROFILE_DIR})`);
+    console.log(`[pw-helper] listening on http://${HELPER_HOST}:${HELPER_PORT} (Cookie 仅留本机: ${PROFILE_DIR}, server: ${DEFAULT_SERVER})`);
+    if (!process.env.HELPER_TOKEN) {
+      console.log(`[pw-helper] POST /collect 需携带 X-Helper-Token: ${HELPER_TOKEN}`);
+    }
   });
 
   if (COLLECT_INTERVAL_MIN > 0) {
@@ -419,15 +478,18 @@ function startLoopbackServer() {
   }
 }
 
-const cmd = process.argv[2];
-if (cmd === "serve") {
-  startLoopbackServer();
-} else {
-  if (!DEFAULT_TOKEN) {
-    console.error("缺少 INGEST_TOKEN：请在 .env 或环境变量里设置，需与服务器端一致");
-    process.exit(1);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const cmd = process.argv[2];
+  if (cmd === "serve") {
+    startLoopbackServer();
+  } else {
+    if (!DEFAULT_TOKEN) {
+      console.error("缺少 INGEST_TOKEN：请在 .env 或环境变量里设置，需与服务器端一致");
+      process.exit(1);
+    }
+    const jobs = cmd ? [cmd] : ["zhihu", "xhs", "xiaoheihe"];
+    const summary = await runJobs(jobs, { headless: process.env.HEADLESS === "1", server: DEFAULT_SERVER, token: DEFAULT_TOKEN });
+    console.log("SUMMARY", JSON.stringify(summary, null, 2));
   }
-  const jobs = cmd ? [cmd] : ["zhihu", "xhs", "xiaoheihe"];
-  const summary = await runJobs(jobs, { headless: process.env.HEADLESS === "1", server: DEFAULT_SERVER, token: DEFAULT_TOKEN });
-  console.log("SUMMARY", JSON.stringify(summary, null, 2));
 }

@@ -112,7 +112,7 @@ docker compose logs -f --tail 50
 
 | 变量 | 说明 |
 |---|---|
-| `ADMIN_TOKEN` | 管理区密码，公网部署必须设强密码 |
+| `ADMIN_TOKEN` | 管理区密码；公开站、production 或监听非回环 `HOST`（如 `0.0.0.0`）时未设即锁定管理区（403） |
 | `DATABASE_PATH` | SQLite 路径，默认 `./data/radar.db`（容器内 `/data/radar.db`） |
 | `PUSH_CHANNEL` + `TELEGRAM_*` | 设 `telegram` 并填 Bot Token / Chat ID 才会推送 |
 | `TELEGRAM_INTERACTIVE` | 自建站全局 Bot：内联反馈按钮 + `/prefs` 偏好面板（仅自建站、需开启调度与推送配置） |

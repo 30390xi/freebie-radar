@@ -1,6 +1,6 @@
 # 部署与运维指南
 
-> 公网上线先阅读 [安全边界与管理入口隔离](security.md)。当前 Docker 默认只向宿主机回环地址发布端口；生产环境必须设置 `ADMIN_TOKEN`。
+> 公网上线先阅读 [安全边界与管理入口隔离](security.md)。当前 Docker 默认只向宿主机回环地址发布端口；公开站、生产环境或监听非回环 `HOST` 时必须设置 `ADMIN_TOKEN`（否则管理区锁定返回 403）。
 
 ## Docker Compose 一键部署（推荐）
 
@@ -71,9 +71,9 @@ docker compose --profile cf up -d --build
 
 | 变量名 | 默认值 | 说明 |
 |---|---|---|
-| `PORT` / `HOST` | `8788` / `0.0.0.0` | HTTP 监听端口与地址 |
+| `PORT` / `HOST` | `8788` / `127.0.0.1` | HTTP 监听端口与地址（Docker 容器内监听 `0.0.0.0`，宿主机默认仅发布至 `127.0.0.1`） |
 | `DATABASE_PATH` | `./data/radar.db` | SQLite 路径（Docker 内固定 `/data/radar.db`） |
-| `ADMIN_TOKEN` | 留空（开放） | 管理区密码；**部署到公网强烈建议设置强密码** |
+| `ADMIN_TOKEN` | 留空（仅非生产且回环监听开放） | 管理区密码；公开站、`NODE_ENV=production` 或监听非回环 `HOST`（如 `0.0.0.0`）时未设即锁定管理区（403；非生产自建站若设 `HOST=0.0.0.0` 升级后需补设 `ADMIN_TOKEN` 或改回 `127.0.0.1`） |
 | `ADMIN_HOSTS` | 留空 | 绑定专用管理域名，其他域名访问管理接口一律拒绝 |
 | `FLARESOLVERR_URL` | 留空 | FlareSolverr 地址，如 `http://flaresolverr:8191` |
 | `HTTP_PROXY` / `HTTPS_PROXY` | 留空 | 采集出口代理（海外服务器可留空） |

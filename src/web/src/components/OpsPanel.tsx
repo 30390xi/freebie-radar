@@ -651,9 +651,7 @@ export function OpsPanel({
     }
     const target = new URL(base + "/login");
     target.searchParams.set("site", site);
-    target.searchParams.set("server", window.location.origin);
     target.searchParams.set("return_to", window.location.href.split("#")[0] ?? window.location.origin);
-    if (ingestTokenInput.trim()) target.searchParams.set("token", ingestTokenInput.trim());
     window.open(target.toString(), "_blank", "noopener");
   };
 

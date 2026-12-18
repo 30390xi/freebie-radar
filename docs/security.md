@@ -2,7 +2,7 @@
 
 ## 应用默认护栏
 
-- 管理权限只认 `ADMIN_TOKEN`，与 OAuth 用户正交。生产环境没有管理令牌时一律锁定管理区。
+- 管理权限只认 `ADMIN_TOKEN`，与 OAuth 用户正交。公开站、生产环境或监听非回环 `HOST`（非 `127.0.0.1` / `::1` / `localhost`）时，未设 `ADMIN_TOKEN` 一律锁定管理区（403；非生产但设 `HOST=0.0.0.0` 的自建站升级后需补设 `ADMIN_TOKEN` 或改回 `HOST=127.0.0.1`，Docker 不受影响）。
 - `ADMIN_HOSTS` 可限制管理 API 的 Host，例如 `admin.radar.example.com`；**Host 不是独立鉴权手段**，必须配合反代 Access/VPN 并封闭源站。
 - `AUTH_DEV_MOCK` 只有 `NODE_ENV=development`、回环 Host、显式开启三者同时满足才生效。上线设 `false`。
 - 请求体上限 2 MB；采集回传每次最多 500 条。API 同时最多处理 16 个请求，HTTP 请求/头超时分别为 30/10 秒。
