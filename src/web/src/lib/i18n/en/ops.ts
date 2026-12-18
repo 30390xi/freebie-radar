@@ -78,6 +78,8 @@ export const EN_OPS: Record<string, string> = {
     "Xiaohongshu proxy egress in China (required for overseas VPS, e.g. http://47.110.65.20:8888)",
   "保存线路": "Save routes",
   "测连通": "Test connection",
+  "未连通时可先用下方「备用：本机回环助手 / 油猴脚本」，或确认 VPS 执行器已启动后点「测连通」。":
+    "When offline, try the fallback local loopback helper / userscript below, or make sure the VPS runner is running and press \"Test connection\".",
   "知乎（zhihu.com）": "Zhihu (zhihu.com)",
   "关键字段：z_c0 / d_c0": "Key fields: z_c0 / d_c0",
   "小红书（xiaohongshu.com）": "Xiaohongshu (xiaohongshu.com)",

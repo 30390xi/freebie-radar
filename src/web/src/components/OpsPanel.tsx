@@ -540,6 +540,10 @@ export function OpsPanel({
   const [rssFixedCategory, setRssFixedCategory] = useState("");
   const [addingRss, setAddingRss] = useState(false);
   const [showIngestGuide, setShowIngestGuide] = useState(false);
+  const [focusSite, setFocusSite] = useState<{ key: string; nonce: number } | null>(null);
+  const [highlightSite, setHighlightSite] = useState<string | null>(null);
+  const cookieCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const focusNonce = useRef(0);
   const [cookieStatus, setCookieStatus] = useState<{
     runnerUrl: string;
     xhsProxy: string;
@@ -574,6 +578,29 @@ export function OpsPanel({
   useEffect(() => {
     void loadCookieStatus();
   }, []);
+
+  useEffect(() => {
+    if (!showIngestGuide) {
+      setHighlightSite(null);
+      setFocusSite(null);
+      return;
+    }
+    if (!focusSite) return;
+    let timer: number | undefined;
+    const raf = requestAnimationFrame(() => {
+      const el = cookieCardRefs.current[focusSite.key];
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightSite(focusSite.key);
+      timer = window.setTimeout(() => {
+        setHighlightSite((cur) => (cur === focusSite.key ? null : cur));
+      }, 2000);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [showIngestGuide, focusSite]);
 
   useEffect(() => {
     let alive = true;
@@ -637,6 +664,12 @@ export function OpsPanel({
   const [ingestTokenInput, setIngestTokenInput] = useState("");
 
   const siteKeyOf = (id: string) => (id.startsWith("zhihu") ? "zhihu" : id.startsWith("xhs") ? "xhs" : "xiaoheihe");
+
+  const focusCookieSite = (sourceId: string) => {
+    focusNonce.current += 1;
+    setShowIngestGuide(true);
+    setFocusSite({ key: siteKeyOf(sourceId), nonce: focusNonce.current });
+  };
 
   const startLoopbackLogin = async (sourceId: string) => {
     const base = helperUrl.replace(/\/+$/, "");
@@ -902,6 +935,12 @@ export function OpsPanel({
                   )}
                 </div>
 
+                {runnerTest && !runnerTest.ok && (
+                  <div className="text-[11px] text-ink-500">
+                    {t("未连通时可先用下方「备用：本机回环助手 / 油猴脚本」，或确认 VPS 执行器已启动后点「测连通」。")}
+                  </div>
+                )}
+
                 {/* 执行器地址与小红书代理 */}
                 <div className="grid gap-2 sm:grid-cols-12">
                   <label className="space-y-1 sm:col-span-5">
@@ -966,7 +1005,17 @@ export function OpsPanel({
                     const st = cookieStatus?.sites[site.key];
                     const draft = cookieInputs[site.key];
                     return (
-                      <div key={site.key} className="space-y-2 rounded-lg border border-ink-200 bg-surface p-3">
+                      <div
+                        key={site.key}
+                        ref={(el) => { cookieCardRefs.current[site.key] = el; }}
+                        data-cookie-site={site.key}
+                        className={
+                          "space-y-2 rounded-lg border p-3 " +
+                          (highlightSite === site.key
+                            ? "border-accent bg-brand-subtle ring-2 ring-accent/30"
+                            : "border-ink-200 bg-surface")
+                        }
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-ink-950">{site.title}</span>
                           {st?.configured ? (
@@ -1279,7 +1328,7 @@ export function OpsPanel({
                       {s.kind === "ingest" && !cookieStatus?.sites[siteKeyOf(s.id)]?.configured ? (
                         <button
                           type="button"
-                          onClick={() => setShowIngestGuide(true)}
+                          onClick={() => focusCookieSite(s.id)}
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-brand-border bg-brand-subtle px-2.5 py-2 text-[12px] font-medium text-accent hover:bg-ink-200/70"
                           title={t("先贴入 Cookie 或启用本机回环采集")}
                         >
@@ -1419,7 +1468,7 @@ export function OpsPanel({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => setShowIngestGuide(true)}
+                                  onClick={() => focusCookieSite(s.id)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-brand-border bg-brand-subtle px-2.5 py-1 text-[12px] font-medium text-accent hover:bg-ink-200/70"
                                   title={t("粘贴 Cookie 开启 VPS 全链路采集")}
                                 >
