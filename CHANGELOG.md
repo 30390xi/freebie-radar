@@ -1,5 +1,31 @@
 # 变更记录
 
+## v1.13.0 — 2026-12-18
+
+这一版把数据源的覆盖面与韧性一起抬了一级：一次性扩进 21 个新源、新增 bankcard 第 27 分类，配上新源首轮静默、连续失败指数退避与 24h 管理员告警，并落地 ITAD / SMZDM 两个采集器；配套 v55–v57 三个真实迁移（`source_health` 表、`first_fail_at` 列、bankcard 分类回填）。安全侧集中补上 XFF / ingest 令牌 / WS 总连接 / 回环助手 / 单 IP 并发 / 外部检索隔离 / AI 提示词注入与 URL 协议校验；AI 审核修掉 JSON 解析崩溃、超时重试风暴与噪音短路绕过，外部检索修好 SearchGal 相关度过滤，Web 端补上「配 Cookie」滚动定位与执行器未连通引导，并把这些改动逐条钉进回归测试。
+
+### 新增
+
+- **数据源扩容与 ITAD / SMZDM 采集器（#91）**：内置源由 117 增至 138（11 个银行卡 / 港卡 / 美卡 / 新卡源 + 8 个开源 / 云厂商源 + `itad-bundles` + `api-smzdm-deals`），`rss-ggdeals` 拆双 feed；新增 ITAD 采集器（`ITAD-API-Key` 请求头鉴权、脱敏、无 Key 回退 giveaways RSS）与 SMZDM 发现频道采集器（`article_channel_id="2"` 过滤与风控识别）；新增 `SourceSeed.region` 只读元数据与后台展示。
+- **bankcard 第 27 分类（#91，v57）**：补齐前后端、Flutter 图标 / i18n / 排序簇（`life_deals`）与频道迁移（含给 goods 的出厂频道追加 bankcard）；简繁体分类规则、分层金额估算、引流惩罚豁免与确定性月度周期去重（全链路 `title_key` 同步、`dedup_bucket` 重建）。
+- **源健康、熔断告警与底层护栏（#91，v55 / v56）**：新增 `source_health` 表与 `first_fail_at` 列；新源首轮静默（不写 `pushed_at`）、连续失败 ≥3 次指数退避（封顶 24h）、24h 一次性管理员告警且不自动停用源；HTTP / FlareSolverr / RSS 全路径流式字节上限（RSS 默认 4 MiB）、RDF 1.0 解析与 AI 审核高低双优先级队列。
+
+### 修复
+
+- **AI 同步审核 JSON 崩溃、超时重试风暴与噪音短路（#79）**：同步审核 JSON 改为括号平衡提取，超时折半缩批重试，未取得结论的条目回流异步队列，并堵住噪音短路的组合绕过。
+- **SearchGal 相关度过滤与短 token 误命中（#88）**：标题相关度过滤统一大小写 / 全半角 / 标点，≤3 字符拉丁词按整词匹配，空查询在发请求前返回；缓存键加 `r2` 让旧噪声缓存失效，SearchPage 补来源筛选条与单源提示。
+- **XFF 前置伪造、ingest 令牌与 WS 总连接上限（#80）**：`clientAddress` 改取 XFF 最右合法 IP 并接入外部检索配额，`/api/ingest*` 改用恒定时间比对，WS 全站连接数设上限并保留单账号重连。
+- **回环助手鉴权 / XSS 与非回环管理区锁定（#81）**：回环助手收紧同源 CORS、POST + `X-Helper-Token` 与全量转义；非回环 `HOST` 且无 `ADMIN_TOKEN` 时锁死管理区（403），默认 `HOST` 改为 127.0.0.1，文档同步。
+- **单 IP 并发上限、外部检索隔离与屏蔽词缓存（#82）**：新增单 IP in-flight 上限与外部检索 SSE 并发 / 超时护栏，修掉游客隔离与 XFF 相关边界，个人屏蔽词统计加有界缓存并补测试。
+- **AI 负样本提示词注入、viaCurl 协议与 URL 校验（#83）**：清洗负样本并改 JSON 传参、白名单化审核结果字段，`buildCurlArgs` 校验 http(s) 协议 / CRLF / 凭据跳转，非 http(s) URL 统一清空。
+- **点击「配 Cookie」滚动定位与未连通引导（#90）**：点「配 Cookie / 配置 Cookie」后自动滚动到对应站点卡片并高亮 2 秒，执行器未连通时补一行备用引导（含英文 i18n）。
+- **PR #91 复审修复繁体「微信立減金」罚分与 title_key 保留（#92）**：`penaltyFactor` 繁体「微信立減金」不再误吃 0.6 引流惩罚，并补齐即时 / 攒批推送对既有非空 `title_key` 保留与空串回填的测试。
+
+### 其他 / 内部改动
+
+- **数据库迁移（#91）**：`user_version` 由 **54 升至 57**（v55 `source_health` 表、v56 `first_fail_at` 列、v57 bankcard 分类回填与去重桶重建），部署时随镜像迁移。
+- **回归测试与文档**：新增 / 补齐 `tests/ai-sync-resilience-and-noise.test.ts`、`tests/bankcard-category.test.ts`、`tests/p0-sources-and-guards.test.ts`、外部检索相关度与安全边界等测试；`README`、`docs/` 与 i18n 文案同步更新。
+
 ## v1.12.0 — 2026-12-15
 
 这一版把重排信号、安全边界与交互能力一起往前推：个性化重排升级到 P2 算法体系，并用 v54 迁移把「点开原文」与「手动标已读」拆成互不污染的两路信号，自建站也终于有了能收反馈、能改偏好的 Telegram Bot；同时集中清掉一批 P2——密码锁定洗表绕过、IMDS / SSRF 与 16MiB 响应体上限、Cookie CRLF 注入、Telegram Token 注入、审核计时器漂移与僵尸任务、迁移与留存的分块 / 分片边界——并把这些改动逐条钉进回归测试。
