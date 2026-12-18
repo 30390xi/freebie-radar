@@ -10,12 +10,13 @@ export const NOISE_TITLE =
 
 /** Explicit actionable how-to guides are not community requests merely because they start with 如何. */
 export function isNoiseTitle(title: string): boolean {
-  // 明确否定引流的说法（「无需加群」「不用留 ID」）意味着能直接领，不算推广
-  if (/无需\s*(?:加群|进群|留\s*id|私信|加微)|不用\s*(?:加群|进群|留\s*id|私信)/i.test(title)) return false;
-  if (/^(如何|怎么|怎样)/.test(title) && /教程|攻略|步骤|指南/.test(title) &&
-      !/请问|求助|有没有|失效|[?？]/.test(title) &&
+  // 明确否定引流的说法（「无需加群」「不用留 ID」）仅豁免该引流短语本身，
+  // 不短路整条 NOISE_TITLE，避免「求推荐…不用私信」「返利链接…无需加群」绕过其他噪音规则。
+  const normalized = title.replace(/(?:无需|不用)\s*(?:加群|进群|留\s*id|私信|加微)/gi, "");
+  if (/^(如何|怎么|怎样)/.test(normalized) && /教程|攻略|步骤|指南/.test(normalized) &&
+      !/请问|求助|有没有|失效|[?？]/.test(normalized) &&
       (contentSignals(title).claim || contentSignals(title).repository)) return false;
-  return NOISE_TITLE.test(title);
+  return NOISE_TITLE.test(normalized);
 }
 
 /** 仅用于纯白嫖严格模式下排除资讯/测评/普通涨降价（不作为全局入口拦截）。 */

@@ -391,9 +391,11 @@ async function dispatchFresh(
     await dispatchUserPush(sourceId, syncBatch).catch((err) => {
       console.error("[user-push] 派发失败:", err instanceof Error ? err.message : err);
     });
-    if (restBatch.length) {
+    const unreviewed = syncBatch.filter((f) => !verdicts.has(f.id));
+    const toEnqueue = [...unreviewed, ...restBatch];
+    if (toEnqueue.length) {
       enqueueForAi(
-        restBatch.map((f) => ({
+        toEnqueue.map((f) => ({
           itemId: f.id,
           sourceId,
           url: f.url,
@@ -403,7 +405,10 @@ async function dispatchFresh(
           pushOnApprove: pushSettings.pushAfterBackfill,
         })),
       );
-      log(`[${sourceId}] 其余 ${restBatch.length} 条入 AI 后台队列`);
+      log(
+        `[${sourceId}] 其余 ${toEnqueue.length} 条入 AI 后台队列` +
+          (unreviewed.length ? `（含同步未审回流 ${unreviewed.length} 条）` : ""),
+      );
     }
     return;
   }

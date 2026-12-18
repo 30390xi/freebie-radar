@@ -356,6 +356,64 @@ function buildSystemPrompt(s: AiSettings): string {
 
 type CallResult = { map: Map<number, AiVerdict>; ttfbMs: number };
 
+class AiTimeoutError extends Error {
+  constructor(timeoutSec: number) {
+    super(`AI 请求超时（${timeoutSec}s）`);
+    this.name = "AiTimeoutError";
+  }
+}
+
+/**
+ * 括号平衡扫描器：先剥除 `<think>...</think>` 思考块，再以 O(N) 词法深度定位
+ * 首个完整且可解析为数组的 `[...]` JSON 区段，避免贪婪正则跨过尾随 `[注]` 或链接。
+ */
+export function extractJsonArray(content: string): unknown[] | null {
+  const cleaned = content.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  let fallback: unknown[] | null = null;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    if (cleaned[i] !== "[") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < cleaned.length; j += 1) {
+      const ch = cleaned[j]!;
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "[") {
+        depth += 1;
+      } else if (ch === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed: unknown = JSON.parse(cleaned.slice(i, j + 1));
+            if (Array.isArray(parsed)) {
+              if (parsed.length > 0 && parsed.every((x) => x && typeof x === "object" && !Array.isArray(x))) {
+                return parsed;
+              }
+              if (fallback === null) fallback = parsed;
+            }
+          } catch {
+            /* 继续扫描下一个候选 `[` */
+          }
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  return fallback;
+}
+
 async function callOnce(
   payload: { index: number; title: string; summary: string }[],
   s: AiSettings,
@@ -363,7 +421,8 @@ async function callOnce(
 ): Promise<CallResult> {
   const timeoutMs = s.timeoutSec * 1000;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const timeoutErr = new AiTimeoutError(s.timeoutSec);
+  const timer = setTimeout(() => ac.abort(timeoutErr), timeoutMs);
   const t0 = Date.now();
   const tag = `[ai] batch n=${payload.length} idx=${payload[0]?.index ?? "-"}`;
   try {
@@ -373,10 +432,9 @@ async function callOnce(
       { signal: ac.signal, fetchImpl },
     );
     console.log(`${tag} 完成 ${Date.now() - t0}ms（响应头 ${ttfb}ms）`);
-    const jsonText = /\[[\s\S]*\]/.exec(content)?.[0];
-    if (!jsonText) throw new Error("AI 未返回 JSON 数组");
-    const arr: unknown = JSON.parse(jsonText);
-    if (!Array.isArray(arr) || arr.length !== payload.length) throw new Error("AI 返回条数与送审条数不匹配");
+    const arr = extractJsonArray(content);
+    if (!arr) throw new Error("AI 未返回 JSON 数组");
+    if (arr.length !== payload.length) throw new Error("AI 返回条数与送审条数不匹配");
     const expectedIndexes = new Set(payload.map((item) => item.index));
     const map = new Map<number, AiVerdict>();
     let invalidCount = 0;
@@ -407,6 +465,9 @@ async function callOnce(
     // 整批都没给出合法结论时仍当作失败，避免把「模型跑偏」记成「全部未审通过」
     if (!map.size && payload.length > 0) throw new Error("AI 结论全部无效（keep/category/reason/kind/obtain/quality）");
     return { map, ttfbMs: ttfb };
+  } catch (err) {
+    if (ac.signal.aborted) throw timeoutErr;
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -475,6 +536,40 @@ export async function reviewItems(
         const msg = err instanceof Error ? err.message : String(err);
         lastErr = msg;
         if (attempt === 0) {
+          if (err instanceof AiTimeoutError) {
+            const backoffMs = Math.min(1500, Math.max(0, Math.round((s.timeoutSec * 1000) / 2)));
+            if (backoffMs > 0) await new Promise((r) => setTimeout(r, backoffMs));
+            if (job.payload.length > 1) {
+              const mid = Math.ceil(job.payload.length / 2);
+              const halves = [job.payload.slice(0, mid), job.payload.slice(mid)];
+              console.log(`[ai] 超时折半重试 n=${job.payload.length}→${halves[0]!.length}+${halves[1]!.length} idx=${job.start}`);
+              const mergedHalf = new Map<number, AiVerdict>();
+              let ttfbSum = 0;
+              let ttfbN = 0;
+              for (const half of halves) {
+                try {
+                  const sub = await callOnce(half, s, hooks?.fetchImpl);
+                  for (const [k, v] of sub.map) mergedHalf.set(k, v);
+                  ttfbSum += sub.ttfbMs;
+                  ttfbN += 1;
+                } catch (subErr) {
+                  lastErr = subErr instanceof Error ? subErr.message : String(subErr);
+                }
+              }
+              if (mergedHalf.size > 0) {
+                const avgTtfb = ttfbN > 0 ? Math.round(ttfbSum / ttfbN) : 0;
+                hooks?.onBatch?.({
+                  start: job.start,
+                  count: job.chunk.length,
+                  items: job.chunk,
+                  verdicts: mergedHalf,
+                  ttfbMs: avgTtfb,
+                });
+                return { map: mergedHalf, ttfbMs: avgTtfb };
+              }
+              break;
+            }
+          }
           console.log(`[ai] 重试 n=${job.payload.length} idx=${job.start}：${msg.slice(0, 60)}`);
           continue;
         }

@@ -254,6 +254,14 @@ export async function requestAiText(
   if (!res.ok) {
     throw new Error(`${errorLabel} HTTP ${res.status} ${(await res.text()).slice(0, options.errorPreviewLength ?? 120)}`);
   }
-  const data = (await res.json()) as AiTextResponse;
+  const rawText = await res.text();
+  let data: AiTextResponse;
+  try {
+    data = JSON.parse(rawText) as AiTextResponse;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    const preview = rawText.replace(/\s+/g, " ").trim().slice(0, options.errorPreviewLength ?? 160);
+    throw new Error(`${errorLabel} 返回非合法 JSON（${detail}）: ${preview}`);
+  }
   return { content: extractText(protocol, data, errorLabel), ttfbMs };
 }
