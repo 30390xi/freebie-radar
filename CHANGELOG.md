@@ -1,5 +1,39 @@
 # 变更记录
 
+## v1.12.0 — 2026-12-15
+
+这一版把重排信号、安全边界与交互能力一起往前推：个性化重排升级到 P2 算法体系，并用 v54 迁移把「点开原文」与「手动标已读」拆成互不污染的两路信号，自建站也终于有了能收反馈、能改偏好的 Telegram Bot；同时集中清掉一批 P2——密码锁定洗表绕过、IMDS / SSRF 与 16MiB 响应体上限、Cookie CRLF 注入、Telegram Token 注入、审核计时器漂移与僵尸任务、迁移与留存的分块 / 分片边界——并把这些改动逐条钉进回归测试。
+
+### 新增
+
+- **个性化重排升级到 P2 算法体系与 v54 信号纯净化（#63）**：重排口径整体换到 P2 体系，配套 v54 迁移拆离 `opened_at` 与 `read_at`，并为 `user_item_states` 补齐 `opened_at` / `starred_at` / `liked_at` / `hidden_at` 分字段行为时间戳；全部走 `PRAGMA table_info` 守卫的 nullable 列，回拨 `user_version` 重放幂等安全。
+- **自建站全局交互 Telegram Bot（#70）**：单条条目上的反馈按钮与 `/prefs` 偏好面板，走 `getUpdates` 长轮询；由 `TELEGRAM_INTERACTIVE` 开关控制，需同时配好 Bot Token / Chat ID 且调度未关闭。
+- **文章流 host 加 kind 上限（#62）**：`post.smzdm.com` 一类文章流 host 归到 `info`，不再被当成 Freebie 条目进流。
+
+### 修复
+
+- **密码锁定洗表绕过、停用邀请拦截、登录墙缓存与 WS 即时断开（#65）**：补齐锁定态下的洗表绕过防护、停用用户的邀请拦截、登录墙的缓存口径，以及鉴权失败后的 WebSocket 即时断开。
+- **实时审核计时器漂移与僵尸任务滞留（#64）**：修正计时器漂移与僵尸任务滞留，补齐补审互斥与去重降级计数。
+- **live 统计缓存失效接线与队列顺序回归（#69）**：接上 live 统计的缓存失效，补 TTL 与 10 分钟收割，并加队列顺序测试（#64 follow-up）。
+- **FlareSolverr 并发建会话、Cookie CRLF 注入与实体解码越界（#73）**：修复并发建会话竞争、Cookie 的 CRLF 注入与实体解码越界异常。
+- **密码锁定洗表绕过与外部检索配额无硬上限（#68）**：两条 P2——前者堵住锁定态洗表，后者给外部检索配额加上硬上限。
+- **model-catalog 封锁 IMDS、16MiB 响应体上限与日志脱敏（#66）**：`model-catalog` 永久封锁 IMDS，HTTP 响应体设 16MiB 上限，豁免 WS 并发槽并补全日志脱敏。
+- **配置式源 tags 死码、嵌套配置缓存哈希与凭据脱敏（#74）**：修掉配置式源 `tags` 死码、嵌套配置缓存哈希、凭据脱敏，以及搜索页重查绕过缓存。
+- **Telegram Token 注入与个人推送 4xx / Cron / 缓存收敛（#71）**：防护 Token 注入，补齐个人推送 4xx 收敛与超长分段、严格 Cron 校验及有界缓存。
+- **i18n 原型键异常、时钟重订停滞与主题监听重复注册（#75）**：防护 i18n 原型键异常，修复时钟重订停滞、主题监听重复注册与数值设置转型。
+- **个人推送数值设置失焦空值不再保存 0（#76）**：数值设置失焦为空时不再把 `0` 落库。
+- **配置式源脱敏补全与 `__proto__` 收敛（#74 follow-up）**：导出脱敏补全、错误输出脱敏，并 `canonicalize __proto__`。
+- **个人推送分段失败计数放大等必改（#71 follow-up）**：1 项必改（分段失败计数放大）加 5 项非阻断修正。
+- **closeDb 计数残留、触发器切分边界与留存分片删除（#72）**：修复 `closeDb` 计数残留与触发器切分边界，补齐黑名单补算分块与留存分片删除。
+- **Cookie 过滤 / Telegram img / Flare session 重建测试（#87）**：补回归测试与 runner 侧再过滤（#73 follow-up）。
+- **clock 双订阅者测试与推送面板空值 / 错误体收敛（#84）**：补 clock 双订阅者测试，收敛推送面板空值与错误体（#76 follow-up）。
+- **WEBHOOK_ALLOW_PRIVATE 拒绝云端元数据地址（#85）**：`WEBHOOK_ALLOW_PRIVATE` 同样拒绝云端元数据地址，并补 http / 限流 / 并发测试。
+- **AI 判噪不可恢复与 offset 持久化等 6 项（#86）**：修复 AI 判噪不可恢复、offset 持久化等 6 项（#70 follow-up）。
+
+### 其他 / 内部改动
+
+- **回归测试护栏与配置文档配套落地（#70、#86 等）**：新增 `tests/telegram-bot.test.ts`、`tests/migration-safety.test.ts`、`tests/http-ssrf-and-limits.test.ts`、`tests/collectors-hardening.test.ts` 等十余个回归文件，并补 `tests/fixtures/push-panel-harness.*` 前端夹具；`README.md`、`docs/deploy.md` 与 `.env.example` 同步补上 `TELEGRAM_INTERACTIVE` 的部署说明。
+
 ## v1.11.0 — 2026-12-13
 
 这一版把 App 的图标与文案质量抬上来：Android 启动图标换成项目自己的 logo（传统、圆形、自适应、单色四种形态），i18n 检查从「包含即算覆盖」改成精确判据并第一次接进 CI，漏翻和错 token 的偶发红灯都不再靠人发现。
