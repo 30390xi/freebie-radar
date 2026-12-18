@@ -38,7 +38,9 @@ export class WindowLimiter {
 const limiter = new WindowLimiter();
 export function clientAddress(c: Context): string {
   if (config.trustProxy) {
-    const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+    // 取反代附加的最右有效 IP：单跳覆写与追加模式均能防御客户端前置伪造 XFF
+    const parts = c.req.header("x-forwarded-for")?.split(",");
+    const forwarded = parts?.length ? parts[parts.length - 1]?.trim() : "";
     if (forwarded && isIP(forwarded)) return forwarded;
   }
   try { return getConnInfo(c).remote.address ?? "unknown"; } catch { return "unknown"; }

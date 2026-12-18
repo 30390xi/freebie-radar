@@ -13,8 +13,8 @@ import {
   DEDUP_BUCKET_EXPR,
   type SqlValue,
 } from "./db.ts";
-import { randomToken } from "./crypto.ts";
-import { registerSecurity, registerPublicCache, limitUserAction, adminHostAllowed } from "./security.ts";
+import { randomToken, timingSafeEqualStr } from "./crypto.ts";
+import { registerSecurity, registerPublicCache, limitUserAction, adminHostAllowed, clientAddress } from "./security.ts";
 import { generateInitialPassword, hashPassword, validateLocalUsername, validatePassword } from "./password.ts";
 import { reconcileSourceCategory, getSourceHints, getManualClassification } from "./source-settings.ts";
 import { getClassificationSettings, readClassificationAudit, saveClassificationSettings } from "./classification-settings.ts";
@@ -3136,7 +3136,7 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
   app.post("/api/ingest", async (c) => {
     if (!config.ingestToken) return c.json({ error: "INGEST_TOKEN 未配置，拒绝写入" }, 403);
     const auth = c.req.header("authorization") ?? "";
-    if (auth !== "Bearer " + config.ingestToken) return c.json({ error: "unauthorized" }, 401);
+    if (!timingSafeEqualStr(auth, "Bearer " + config.ingestToken)) return c.json({ error: "unauthorized" }, 401);
     const body = (await c.req.json().catch(() => null)) as { sourceId?: string; items?: unknown[] } | null;
     if (!body?.sourceId || !Array.isArray(body.items)) return c.json({ error: "sourceId 与 items 必填" }, 400);
     if (body.items.length > 500) return c.json({ error: "每次最多回传 500 条" }, 400);
@@ -3155,7 +3155,7 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
   app.post("/api/ingest/failed", async (c) => {
     if (!config.ingestToken) return c.json({ error: "INGEST_TOKEN 未配置" }, 403);
     const auth = c.req.header("authorization") ?? "";
-    if (auth !== "Bearer " + config.ingestToken) return c.json({ error: "unauthorized" }, 401);
+    if (!timingSafeEqualStr(auth, "Bearer " + config.ingestToken)) return c.json({ error: "unauthorized" }, 401);
     const body = (await c.req.json().catch(() => null)) as { sourceId?: string; reason?: string; status?: string } | null;
     if (!body?.sourceId || !body.reason) return c.json({ error: "sourceId 与 reason 必填" }, 400);
     const status = body.status === "failed" ? "failed" : "degraded";
@@ -3166,7 +3166,7 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
   app.get("/api/ingest/keywords", (c) => {
     if (!config.ingestToken) return c.json({ error: "INGEST_TOKEN 未配置" }, 403);
     const auth = c.req.header("authorization") ?? "";
-    if (auth !== "Bearer " + config.ingestToken) return c.json({ error: "unauthorized" }, 401);
+    if (!timingSafeEqualStr(auth, "Bearer " + config.ingestToken)) return c.json({ error: "unauthorized" }, 401);
     const rows = all<{ keyword: string }>("SELECT keyword FROM subscriptions ORDER BY id DESC LIMIT 20");
     return c.json({ keywords: rows.map((r) => r.keyword) });
   });
@@ -4170,8 +4170,8 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     if (!q) return c.json({ error: "缺少关键词" }, 400);
     if (q.length > 100) return c.json({ error: "关键词过长（100 字符以内）" }, 400);
     const id = identityOf(c);
-    const ip = (c.req.header("x-forwarded-for") ?? "").split(",")[0]?.trim() || "";
-    const key = id.user ? `u${id.user.id}` : ip || "anon";
+    const ip = clientAddress(c);
+    const key = id.user ? `u${id.user.id}` : ip;
     const wait = takeExternalQuota(key, id.user ? 20 : 8);
     if (wait) {
       c.header("Retry-After", String(wait));

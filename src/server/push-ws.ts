@@ -64,7 +64,16 @@ let idleTimeoutMs = 90_000;
 let sessionCheckPings = 10;
 /** 每个用户最多同时持有几条连接，超了踢最旧的那条。 */
 const MAX_CONNECTIONS_PER_USER = 8;
+/** 全站 WebSocket 总连接上限：防止公开站批量账号长连接打满 256MB 容器内存/FD。 */
+const DEFAULT_MAX_TOTAL_CONNECTIONS = 1000;
+let maxTotalConnections = DEFAULT_MAX_TOTAL_CONNECTIONS;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+function totalPushConnections(): number {
+  let total = 0;
+  for (const set of connections.values()) total += set.size;
+  return total;
+}
 
 /* ------------------------------------------------------------------ *
  * 连接表
@@ -450,6 +459,10 @@ export function registerPushWebSocket(app: Hono, upgradeWebSocket: UpgradeWebSoc
       const identity = resolveIdentity(c);
       if (!identity.user) return c.json({ error: "login_required", needLogin: true }, 401);
       if (identity.personalSuspended) return c.json({ error: "站点已暂停个人功能" }, 403);
+      const userCount = connections.get(identity.user.id)?.size ?? 0;
+      if (totalPushConnections() >= maxTotalConnections && userCount < MAX_CONNECTIONS_PER_USER) {
+        return c.json({ error: "推送连接数已达上限，请稍后重试" }, 503);
+      }
       // 身份只在中间件与建连回调里各判定一次；这里不往 Context 塞缓存，
       // 因为 upgradeWebSocket 的建连回调可能在响应返回之后才执行。
       await next();
@@ -502,6 +515,11 @@ export function setPushWsTimings(timings: { pingIntervalMs?: number; idleTimeout
   }
 }
 
+/** 只给测试用：覆盖全站 WebSocket 总连接上限。 */
+export function setPushWsMaxTotalForTests(limit: number): void {
+  maxTotalConnections = limit;
+}
+
 /** 只给测试用：断开所有连接、清空去重与配置缓存，恢复默认阈值。 */
 export function resetPushWsForTests(): void {
   for (const set of [...connections.values()]) {
@@ -510,6 +528,7 @@ export function resetPushWsForTests(): void {
   connections.clear();
   recent.clear();
   configuredCache = null;
+  maxTotalConnections = DEFAULT_MAX_TOTAL_CONNECTIONS;
   pingIntervalMs = 30_000;
   idleTimeoutMs = 90_000;
   sessionCheckPings = 10;
