@@ -95,6 +95,8 @@ class PushService : Service() {
         const val CHANNEL_SERVICE = "radar_push_service"
         const val CHANNEL_ITEMS = "radar_push_items"
         const val SERVICE_NOTIFICATION_ID = 4201
+        const val GROUP_ITEMS = "radar_items"
+        const val GROUP_SUMMARY_ID = 4202
         const val ACTION_DISABLE = "top.zichuanlan.radar.push.DISABLE"
         const val EXTRA_ITEM_ID = "radar_item_id"
 
@@ -167,11 +169,57 @@ class PushService : Service() {
                 .setStyle(Notification.BigTextStyle().bigText(body.take(600)))
                 .setAutoCancel(true)
                 .setContentIntent(pending)
+                .setGroup(GROUP_ITEMS)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 @Suppress("DEPRECATION")
                 builder.setPriority(Notification.PRIORITY_DEFAULT)
             }
             manager.notify(itemId, builder.build())
+            postGroupSummary(context)
+        }
+
+        /** 汇总条：同组条目通知收在一起；每次发新条目都刷一次。 */
+        fun postGroupSummary(context: Context) {
+            ensureChannels(context)
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val pending = PendingIntent.getActivity(
+                context,
+                GROUP_SUMMARY_ID,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = newBuilder(context, CHANNEL_ITEMS)
+            builder
+                .setSmallIcon(R.drawable.ic_stat_radar)
+                .setContentTitle("资源雷达")
+                .setContentText("有新条目提醒")
+                .setGroup(GROUP_ITEMS)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pending)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                builder.setPriority(Notification.PRIORITY_DEFAULT)
+            }
+            manager.notify(GROUP_SUMMARY_ID, builder.build())
+        }
+
+        /** 条目已读后收掉它的通知。 */
+        fun cancelItem(context: Context, id: Int) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.cancel(id)
+            // 组里没有其它条目了，汇总条也一起收掉，否则会留一条点开没有内容的空汇总。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val hasOthers = manager.activeNotifications.any { active ->
+                    active.id != GROUP_SUMMARY_ID &&
+                        active.id != id &&
+                        active.notification.group == GROUP_ITEMS
+                }
+                if (!hasOthers) manager.cancel(GROUP_SUMMARY_ID)
+            }
         }
 
         private fun serviceNotification(context: Context): Notification {

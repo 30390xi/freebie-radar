@@ -298,4 +298,35 @@ void main() {
     expect(opened, [11, 12], reason: '按点击顺序逐个打开');
     expect(await host.takePendingItemId(), isNull, reason: '队列取空后保持返回 null');
   });
+
+  test('标记已读后清掉本机通知：登录走服务端，游客落本地也取消', () async {
+    final api = FakeRadarApi()..loggedIn = true;
+    final host = NoopPushNotificationHost();
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+    await state.start();
+
+    await state.setRead(fakeItem(id: 42), true);
+    expect(host.cancelledIds, [42], reason: '登录用户已读要收掉通知');
+
+    // 取消未读不该动通知
+    await state.setRead(fakeItem(id: 42), false);
+    expect(host.cancelledIds, [42]);
+
+    final guest = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => FakeRadarApi(),
+      sessionFactory: (_) => MemorySessionCookieStore(),
+      pushHost: host,
+    );
+    await guest.start();
+    await guest.setRead(fakeItem(id: 43), true);
+    expect(host.cancelledIds, [42, 43], reason: '游客只落本地，也要取消本机通知');
+  });
 }

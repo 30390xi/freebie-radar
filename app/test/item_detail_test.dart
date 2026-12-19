@@ -32,7 +32,7 @@ Future<void> pumpDetail(
       child: MaterialApp(
         home: ItemDetailPage(
           item: item,
-          onChanged: onChanged ?? (_, {removed = false}) {},
+          onChanged: onChanged ?? (_, {removed = false, restored = false}) {},
           onOpenUrl: onOpenUrl,
         ),
       ),
@@ -98,7 +98,7 @@ void main() {
       tester,
       state: state,
       item: fakeItem(),
-      onChanged: (item, {removed = false}) => updated = item,
+      onChanged: (item, {removed = false, restored = false}) => updated = item,
     );
     await tester.tap(find.text('收藏'));
     await tester.pumpAndSettle();
@@ -132,7 +132,7 @@ void main() {
       tester,
       state: state,
       item: fakeItem(),
-      onChanged: (item, {removed = false}) {
+      onChanged: (item, {removed = false, restored = false}) {
         if (removed) removedId = item.id;
       },
     );
@@ -186,5 +186,51 @@ void main() {
     // FakeRadarApi.item() 对不存在的 id 抛 404，原文要能看到，标题仍然在。
     expect(find.textContaining('HTTP 404'), findsOneWidget);
     expect(find.text('Epic 喜加一：Alan Wake 2'), findsOneWidget);
+  });
+
+  testWidgets('关闭后可撤销：SnackBar 点「撤销」恢复条目并回调 restored', (tester) async {
+    final api = FakeRadarApi();
+    api.loggedIn = true;
+    final state = await buildState(api);
+    var restoredId = 0;
+
+    // 详情页压在列表页上：pop 之后才有 Scaffold 承载 SnackBar。
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ItemDetailPage(
+                      item: fakeItem(),
+                      onChanged: (item, {removed = false, restored = false}) {
+                        if (restored) restoredId = item.id;
+                      },
+                    ),
+                  ),
+                ),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已关闭这条'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(api.patches.map((p) => p.hidden), [true, false]);
+    expect(restoredId, 1);
   });
 }

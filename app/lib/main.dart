@@ -124,7 +124,7 @@ class _RadarAppState extends State<RadarApp> with WidgetsBindingObserver {
         builder: (_) => ItemDetailPage(
           item: item,
           // 从通知进来的详情页没有列表上下文，状态改动由详情页自己负责展示
-          onChanged: (_, {removed = false}) {},
+          onChanged: (_, {removed = false, restored = false}) {},
         ),
       ));
     } on ApiFailure catch (error) {

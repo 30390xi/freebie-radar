@@ -105,4 +105,23 @@ void main() {
     controller.removeItem(99);
     expect(controller.items, hasLength(1));
   });
+
+  test('撤销关闭：restoreItem 把条目按原位置插回、total 恢复', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1), fakeItem(id: 2), fakeItem(id: 3)]);
+    final controller = FeedController(api: api, initialQuery: const FeedQuery(preset: 'all'));
+    await controller.load();
+    final removed = controller.items[1];
+    controller.removeItem(2);
+    expect(controller.items.map((item) => item.id), [1, 3]);
+    expect(controller.total, 2);
+
+    controller.restoreItem(removed, index: 1);
+    expect(controller.items.map((item) => item.id), [1, 2, 3]);
+    expect(controller.total, 3);
+
+    // 已在列表里的 id 不重复插
+    controller.restoreItem(removed, index: 0);
+    expect(controller.items.map((item) => item.id), [1, 2, 3]);
+    expect(controller.total, 3);
+  });
 }

@@ -512,9 +512,21 @@ class AppState extends ChangeNotifier {
   Future<ItemState?> setRead(RadarItem item, bool read) async {
     if (!isLoggedIn) {
       await _writeGuestRead(item.id, read);
+      if (read) await _cancelPush(item.id);
       return null;
     }
-    return _api.patchState(item.id, read: read);
+    final state = await _api.patchState(item.id, read: read);
+    if (read) await _cancelPush(item.id);
+    return state;
+  }
+
+  /// 读后清掉本机通知；失败不影响已读主流程。
+  Future<void> _cancelPush(int id) async {
+    try {
+      await _pushHost.cancel(id);
+    } on Object {
+      // 通知宿主不可用：忽略
+    }
   }
 
   Future<ItemState?> setStarred(RadarItem item, bool starred) async {

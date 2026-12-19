@@ -13,7 +13,7 @@ import 'login_page.dart';
 
 /// 详情页对列表的回写：状态变了就立刻同步回列表，不靠返回时传值
 /// （返回键是系统行为，拿不到结果就容易丢）。
-typedef ItemChanged = void Function(RadarItem item, {bool removed});
+typedef ItemChanged = void Function(RadarItem item, {bool removed, bool restored});
 
 /// 条目详情：标题、事实卡、正文、兑换码、AI 判定理由，
 /// 以及收藏 / 已读 / 关闭三个个人状态动作。
@@ -141,7 +141,15 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
       setState(() => _item = _item.copyWith(status: (result?.hidden ?? true) ? 'ignored' : 'active'));
       widget.onChanged(_item, removed: true);
       Navigator.of(context).pop();
-      showMessageOn(messenger, '已关闭这条，可在「已关闭」频道里找回');
+      final item = _item.copyWith(status: 'active');
+      showUndoMessageOn(messenger, '已关闭这条', () async {
+        try {
+          await state.setHidden(item, false);
+          widget.onChanged(item, restored: true);
+        } on ApiFailure catch (error) {
+          showMessageOn(messenger, error.message);
+        }
+      });
     });
   }
 

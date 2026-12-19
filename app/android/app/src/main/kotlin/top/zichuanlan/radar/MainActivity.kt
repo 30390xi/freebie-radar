@@ -87,6 +87,11 @@ class MainActivity : FlutterActivity() {
                     if (id > 0) PushService.postItemNotification(this, id, title, body)
                     result.success(null)
                 }
+                "cancelItem" -> {
+                    val id = call.argument<Int>("id") ?: 0
+                    if (id > 0) PushService.cancelItem(this, id)
+                    result.success(null)
+                }
                 // 冷启动时通知点击发生在 Flutter 建好之前：按点击顺序排队，Dart 启动后循环取空
                 "takePendingItemId" -> result.success(pendingItems.take())
                 // 常驻通知上点过「关闭提醒」：App 不在前台时收不到回调，这里兜底

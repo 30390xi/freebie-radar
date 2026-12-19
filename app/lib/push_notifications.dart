@@ -27,6 +27,9 @@ abstract class PushNotificationHost {
   /// 发一条「新条目」通知（通道「新条目提醒」，用户可单独关）。
   Future<void> notify(PushNotification notification);
 
+  /// 条目已读后收掉它的通知。
+  Future<void> cancel(int id);
+
   Future<bool> isRunning();
 
   /// 冷启动：上次点通知留下的 item id（取一次就清）。
@@ -118,6 +121,18 @@ class AndroidPushNotificationHost implements PushNotificationHost {
   }
 
   @override
+  Future<void> cancel(int id) async {
+    if (!_supported) return;
+    try {
+      await _channel.invokeMethod<void>('cancelItem', {'id': id});
+    } on PlatformException {
+      // 通知权限 / 通道被禁用：静默
+    } on MissingPluginException {
+      /* 测试 / 非 Android */
+    }
+  }
+
+  @override
   Future<bool> isRunning() async {
     if (!_supported) return false;
     try {
@@ -173,6 +188,8 @@ class NoopPushNotificationHost implements PushNotificationHost {
   bool disabledByUser = false;
   /// 模拟通知权限被拒 / 服务起不来。
   bool startResult = true;
+  /// 被取消的通知 id（已读后应出现在这里）。
+  final List<int> cancelledIds = [];
 
   @override
   Future<bool> start() async {
@@ -185,6 +202,9 @@ class NoopPushNotificationHost implements PushNotificationHost {
 
   @override
   Future<void> notify(PushNotification notification) async => notifications.add(notification);
+
+  @override
+  Future<void> cancel(int id) async => cancelledIds.add(id);
 
   @override
   Future<bool> isRunning() async => running;

@@ -5,6 +5,7 @@ import 'package:radar/app_state.dart';
 import 'package:radar/feed_query.dart';
 import 'package:radar/main.dart';
 import 'package:radar/storage.dart';
+import 'package:radar/widgets/item_tile.dart';
 
 import 'support/fake_api.dart';
 
@@ -175,5 +176,28 @@ void main() {
     expect(find.text('初始化失败'), findsOneWidget);
     expect(find.textContaining('Connection refused'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '重试'), findsOneWidget);
+  });
+  testWidgets('详情页关闭后撤销：条目回到列表原来的位置', (tester) async {
+    final api = FakeRadarApi(
+      items: [
+        fakeItem(id: 1, title: '第一条'),
+        fakeItem(id: 2, title: '第二条'),
+        fakeItem(id: 3, title: '第三条'),
+      ],
+    )..loggedIn = true;
+    await pumpApp(tester, api);
+
+    await tester.tap(find.text('第二条'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('已关闭这条'), findsOneWidget);
+    expect(find.byType(ItemTile), findsNWidgets(2));
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    final ids = tester.widgetList<ItemTile>(find.byType(ItemTile)).map((tile) => tile.item.id).toList();
+    expect(ids, [1, 2, 3], reason: '撤销要插回原位置，不是插到顶部');
   });
 }

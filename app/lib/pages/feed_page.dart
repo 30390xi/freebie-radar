@@ -205,12 +205,16 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   Future<void> _openItem(RadarItem item) async {
+    // 撤销关闭时要插回原位置，先把下标记下来（关掉后列表就找不到它了）。
+    final index = _controller.items.indexWhere((it) => it.id == item.id);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ItemDetailPage(
           item: item,
-          onChanged: (updated, {removed = false}) {
-            if (removed) {
+          onChanged: (updated, {removed = false, restored = false}) {
+            if (restored) {
+              _controller.restoreItem(updated, index: index < 0 ? null : index);
+            } else if (removed) {
               _controller.removeItem(updated.id);
             } else {
               _controller.applyItemState(
