@@ -139,7 +139,7 @@ function NumberField({
             onChange={(e) => setDraft(e.target.value)}
             onBlur={(e) => commitInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commitInput((e.target as HTMLInputElement).value);
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) commitInput((e.target as HTMLInputElement).value);
             }}
             className="w-16 rounded-md border border-ink-200 bg-surface px-1.5 py-0.5 text-right font-mono text-[12px] font-semibold tabular-nums text-accent outline-none focus:border-brand"
           />

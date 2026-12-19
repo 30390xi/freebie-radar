@@ -76,7 +76,7 @@ export function RulesPanel({
           <input
             value={kw}
             onChange={(e) => setKw(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void addKeyword(); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) void addKeyword(); }}
             placeholder={t("例如：epic / Claude / 域名…")}
             className="min-w-0 flex-1 rounded-lg border border-ink-200 bg-surface px-3 py-2 text-[13px] text-ink-950 outline-none focus:border-brand"
           />

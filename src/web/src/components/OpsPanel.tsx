@@ -486,6 +486,12 @@ function SourceInlineEditor({
   );
 }
 
+/** 本机回环助手探测参数：HTTPS 页面访问本机回环时声明 targetAddressSpace，兼容 Chrome LNA 权限检查（旧浏览器忽略该字段）。 */
+export function loopbackStatusFetchInit(base: string, signal: AbortSignal): RequestInit {
+  const isLoopback = /^https?:\/\/(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?$/i.test(base);
+  return isLoopback ? ({ signal, targetAddressSpace: "loopback" } as RequestInit) : { signal };
+}
+
 export function OpsPanel({
   sources,
   runs,
@@ -675,7 +681,7 @@ export function OpsPanel({
     const base = helperUrl.replace(/\/+$/, "");
     const site = siteKeyOf(sourceId);
     try {
-      const probe = await fetch(base + "/status", { signal: AbortSignal.timeout(1500) });
+      const probe = await fetch(base + "/status", loopbackStatusFetchInit(base, AbortSignal.timeout(1500)));
       if (!probe.ok) throw new Error("not ok");
     } catch {
       setShowIngestGuide(true);

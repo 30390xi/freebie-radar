@@ -168,7 +168,7 @@ export function LoginWall({
                     value={invite}
                     onChange={(e) => setInvite(e.target.value.toUpperCase())}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                         if (inviteRequired) void submitInvite();
                         else startLogin();
                       }

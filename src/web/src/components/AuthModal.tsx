@@ -164,7 +164,7 @@ export function AuthModal({
                   value={invite}
                   onChange={(e) => setInvite(e.target.value.toUpperCase())}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitInvite();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) void submitInvite();
                   }}
                   placeholder="FR-XXXX-XXXX"
                   maxLength={32}

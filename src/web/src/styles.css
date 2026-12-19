@@ -129,6 +129,8 @@ html[data-theme="dark"] {
 @layer base {
   html {
     color-scheme: only light;
+    scrollbar-color: var(--color-ink-300) transparent;
+    scrollbar-width: thin;
   }
   /* 深色主题：表单控件与滚动条一起切，别让原生控件留在浅色 */
   html[data-theme="dark"] {
@@ -150,19 +152,24 @@ html[data-theme="dark"] {
     background-color: rgba(49, 46, 129, 0.14);
     color: var(--color-ink-950);
   }
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #d1d5de;
-    border-radius: 6px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--color-ink-400);
+  @supports not (scrollbar-color: auto) {
+    html {
+      scrollbar-width: auto;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--color-ink-300);
+      border-radius: 6px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--color-ink-400);
+    }
   }
 }
 

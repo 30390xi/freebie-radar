@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Ban,
@@ -20,6 +20,7 @@ import type { Item } from "../types.ts";
 import { ItemClassificationEditor, type ClassificationPatch } from "./ItemClassificationEditor.tsx";
 import { t } from "../lib/i18n.ts";
 import { CategoryGlyph } from "./CategoryGlyph.tsx";
+import { Dialog } from "./Dialog.tsx";
 import { useNow } from "../lib/clock.ts";
 
 /** 相对时间：订阅共享时钟，只有这一小块每 30 秒重渲染。 */
@@ -999,21 +1000,22 @@ export function QuickBlockModal({
   const [pattern, setPattern] = useState(candidates[0] ?? "");
   const [scope, setScope] = useState("all");
   const [busy, setBusy] = useState(false);
+  const patternId = useId();
 
   return (
-    <div
-      className="backdrop-enter fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-[1px] sm:items-center sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        className="sheet-enter sm:pop-enter panel max-h-[90vh] w-full max-w-md overflow-y-auto rounded-b-none rounded-t-xl p-4 sm:rounded-xl sm:p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog label={t("屏蔽处理")} onClose={onClose} className="max-w-md">
+      <div className="sheet-enter sm:pop-enter panel max-h-[90dvh] w-full overflow-y-auto p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-ink-950">
             <ShieldAlert size={16} className="text-alert" /> {t("屏蔽处理")}
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-ink-500 hover:bg-ink-100">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("关闭")}
+            title={t("关闭")}
+            className="rounded-lg p-1 text-ink-500 hover:bg-ink-100"
+          >
             <X size={15} />
           </button>
         </div>
@@ -1045,10 +1047,11 @@ export function QuickBlockModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-[12px] text-ink-500">
+            <label htmlFor={patternId} className="mb-1 block text-[12px] text-ink-500">
               {t("屏蔽关键词（命中该词的新老条目都会隐藏，且不推 Telegram）")}
             </label>
             <input
+              id={patternId}
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
               placeholder={t("输入要屏蔽的关键词…")}
@@ -1107,6 +1110,6 @@ export function QuickBlockModal({
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

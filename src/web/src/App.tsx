@@ -1381,7 +1381,7 @@ export function App() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") { handleTab("feed", tab === "feed" ? { search: e.currentTarget.value.trim() } : { ...DEFAULT_FEED_STATE, search: e.currentTarget.value.trim() }); return; }
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { handleTab("feed", tab === "feed" ? { search: e.currentTarget.value.trim() } : { ...DEFAULT_FEED_STATE, search: e.currentTarget.value.trim() }); return; }
               if (e.key === "Escape") {
                 if (search) {
                   setSearch("");

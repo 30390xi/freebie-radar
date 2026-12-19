@@ -58,21 +58,25 @@ function isLang(value: unknown): value is Lang {
 
 function detectLang(): Lang {
   if (typeof window === "undefined") return "zh";
-  try {
-    const fromUrl = new URLSearchParams(window.location.search).get("lang");
-    if (isLang(fromUrl)) {
+  const fromUrl = new URLSearchParams(window.location.search).get("lang");
+  if (isLang(fromUrl)) {
+    try {
       window.localStorage.setItem(STORAGE_KEY, fromUrl);
-      return fromUrl;
+    } catch {
+      /* 隐私模式下写入失败不影响当前会话的 URL 语言参数 */
     }
+    return fromUrl;
+  }
+  try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (isLang(saved)) return saved;
-    const nav = (window.navigator.language || "").toLowerCase();
-    if (nav.startsWith("zh")) return "zh";
-    // 非中文浏览器默认英文；中文用户首次访问不会被翻转
-    if (nav.length > 0) return "en";
   } catch {
-    /* 隐私模式下 localStorage 会抛错，忽略即可 */
+    /* 隐私模式下 localStorage 不可读时继续按浏览器语言兜底 */
   }
+  const nav = (window.navigator?.language || "").toLowerCase();
+  if (nav.startsWith("zh")) return "zh";
+  // 非中文浏览器默认英文；中文用户首次访问不会被翻转
+  if (nav.length > 0) return "en";
   return "zh";
 }
 
