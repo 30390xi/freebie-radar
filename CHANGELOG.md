@@ -1,5 +1,29 @@
 # 变更记录
 
+## v1.14.0 — 2026-12-20
+
+这一版把 App 通知体验与 Web 界面一起往前推：App 通知支持分组汇总、读后自动清除与「收藏 / 关闭」快捷动作，关闭条目可撤销、详情页新增分享入口；Web 新增经典冷灰 / 液态玻璃双风格正交主题、⌘K 命令面板与键盘分诊，重构详情抽屉底部动作栏并补齐中文 IME 防误提交、QuickBlockModal 原生 Dialog 化等交互细节；后端新增 aimodeldb AI 资讯源（内置源 138 → 139）、ensureSources 单事务化并落 v58 缺表自愈迁移，另补 8 项低改动小补漏。
+
+### 新增
+
+- **App 通知分组汇总、读后清除通知与关闭条目可撤销（#96）**：条目通知挂到 `radar_items` 分组并维护汇总条 `4202`（`setOnlyAlertOnce`），已读后按 id 取消通知（同组没有其它子条时一并取消汇总条），关闭条目后可撤销并回插原位置。
+- **App 通知快捷动作与详情页分享入口（#101）**：通知加「收藏 / 关闭」两个 `Notification.Action`（`PushActionReceiver` + 落盘 `PendingActionQueue` 支持冷启动，未登录时不抽干队列），详情页加「分享」按钮走 `ACTION_SEND`。
+- **Web 液态玻璃双风格正交主题、命令面板与键盘分诊（#104）**：新增 `data-palette="classic" | "liquid-glass"` 与 `data-theme` 正交组合（`localStorage` 持久化，ThemeSwitch 收拢为轻量浮层）；`GlassEffects` 提供 WebGL2 流体背景 / 追光 / 涟漪（失焦暂停、失败降级 2D、尊重 `prefers-reduced-motion`）；原生 `<dialog>` 的 ⌘K / Ctrl+K 命令面板、`?` 快捷键速查与列表键盘分诊（`j/k/Enter/o/s/m/c/b/e`）；补齐暗黑语义变量并将 WCAG AA 校验覆盖全部 4 套 palette × theme。
+- **aimodeldb AI 资讯源（#97）**：内置源新增 `rss-ai-aimodeldb`（AI 前沿 · aimodeldb，RSS，1800s），内置源数与默认开启数 138 → 139 / 57 → 58。
+
+### 修复
+
+- **详情抽屉底部动作栏重构与浅色「标已读」hover 对比度（#93）**：主 CTA 独立为通栏渐变层，上层改五键语义色行（<360px 网格排 3+2、≥360px 单行），新增 `--color-alert-strong` / `--color-deal-strong` 修正浅色对比度（4.49:1 → ≥6:1），新增 `tests/drawer-actions.test.ts`。
+- **ensureSources 单事务与 `source_seed_versions` 缺表自愈（#95）**：种子 / 升级循环包进一次 `txImmediate`（消除启动期 300+ 次提交的写锁争抢），新增 v58 幂等迁移并加进结构自愈清单，Dockerfile `HEALTHCHECK` 的 `start-period` 对齐 30s。
+- **中文 IME 防误提交、QuickBlockModal 原生 Dialog 化与兼容性细节（#99）**：5 处 Enter 快捷键补 `isComposing` / `keyCode !== 229` 判据；QuickBlockModal 复用站点 `<Dialog>`（Esc / 焦点 / 滚动锁）并补 aria 绑定；Dialog 防重复 `showModal`、拖选防误关；i18n 隐私模式容错；回环助手 LNA `targetAddressSpace` 兼容与权限区分；滚动条语义色与 RSS autodiscovery。
+- **App 通知快捷动作与列表 / 队列健壮性 follow-up（#102）**：冷启动动作队列落盘（SharedPreferences）、drain 串行与重入保护、首次 load 成功后才重放、换站清队列、非法 payload 续取；通知 id 加 `100_000` 偏移防撞号；已关闭视图 / 切频道后不再错插撤销条目；详情页 pop 前保存回调。
+- **8 项低改动小补漏（#103）**：RSS `If-None-Match` 按 RFC 9110 解析多值 / `W/` / `*`；enclosure 按扩展名映射 MIME 并补 `sy:updatePeriod` / `sy:updateFrequency`；`EventSource` 在 `pagehide` 关闭、`pageshow` bfcache 恢复重连；`deleteCookie` 对齐 secure / httpOnly / sameSite；LNA 权限拒绝提示；AdminGate `autoComplete` / `role="alert"` 与头像尺寸 / `referrerPolicy`；封面图 `decoding="async"` 并按优先级切 eager/lazy；`AbortSignal.any` 回退保留原 `AbortController` 并补 `.catch` 兜底。
+
+### 其他 / 内部改动
+
+- **数据库迁移 v58（#95）**：`user_version` **57 → 58**，`source_seed_versions` 缺表自愈（`CREATE TABLE IF NOT EXISTS` 幂等，回拨重放安全），部署时随镜像迁移。
+- **回归测试与文档**：新增 / 补齐 `tests/drawer-actions.test.ts`、`tests/startup-hardening.test.ts`、`tests/issue-100-part1.test.ts`、`tests/issue-100-part1-web.test.ts`、`tests/web-interaction-hardening.test.ts` 等测试与 Kotlin `PendingActionQueueTest` / `PushNotificationsLogicTest`；`DESIGN.md` 与 i18n 文案同步更新。
+
 ## v1.13.0 — 2026-12-18
 
 这一版把数据源的覆盖面与韧性一起抬了一级：一次性扩进 21 个新源、新增 bankcard 第 27 分类，配上新源首轮静默、连续失败指数退避与 24h 管理员告警，并落地 ITAD / SMZDM 两个采集器；配套 v55–v57 三个真实迁移（`source_health` 表、`first_fail_at` 列、bankcard 分类回填）。安全侧集中补上 XFF / ingest 令牌 / WS 总连接 / 回环助手 / 单 IP 并发 / 外部检索隔离 / AI 提示词注入与 URL 协议校验；AI 审核修掉 JSON 解析崩溃、超时重试风暴与噪音短路绕过，外部检索修好 SearchGal 相关度过滤，Web 端补上「配 Cookie」滚动定位与执行器未连通引导，并把这些改动逐条钉进回归测试。
