@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:radar/api.dart';
 import 'package:radar/app_state.dart';
+import 'package:radar/feedback.dart';
 import 'package:radar/models.dart';
 import 'package:radar/pages/item_detail_page.dart';
 import 'package:radar/storage.dart';
@@ -25,6 +27,7 @@ Future<void> pumpDetail(
   required RadarItem item,
   ItemChanged? onChanged,
   Future<bool> Function(String url)? onOpenUrl,
+  Future<bool> Function(String title, String url)? onShare,
 }) async {
   await tester.pumpWidget(
     AppScope(
@@ -34,6 +37,7 @@ Future<void> pumpDetail(
           item: item,
           onChanged: onChanged ?? (_, {removed = false, restored = false}) {},
           onOpenUrl: onOpenUrl,
+          onShare: onShare,
         ),
       ),
     ),
@@ -233,4 +237,134 @@ void main() {
     expect(api.patches.map((p) => p.hidden), [true, false]);
     expect(restoredId, 1);
   });
+
+  testWidgets('分享按钮：带标题和原文链接调起分享，窄屏下不溢出', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final api = FakeRadarApi(items: [fakeItem()]);
+    final state = await buildState(api);
+    final shared = <({String title, String url})>[];
+
+    await pumpDetail(
+      tester,
+      state: state,
+      item: fakeItem(),
+      onShare: (title, url) async {
+        shared.add((title: title, url: url));
+        return true;
+      },
+    );
+
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+
+    expect(shared, [(title: 'Epic 喜加一：Alan Wake 2', url: 'https://store.epicgames.com/p/alan-wake-2')]);
+  });
+
+  testWidgets('没有原文链接时点分享：提示「这条没有原文链接」且不调用分享', (tester) async {
+    const noUrlItem = RadarItem(
+      id: 1,
+      title: '无链接条目',
+      sourceId: 'epic-free',
+      summary: '只有正文快照。',
+    );
+    final api = FakeRadarApi(items: [noUrlItem]);
+    final state = await buildState(api);
+    var shareCalls = 0;
+
+    await pumpDetail(
+      tester,
+      state: state,
+      item: noUrlItem,
+      onShare: (_, _) async {
+        shareCalls += 1;
+        return true;
+      },
+    );
+
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+
+    expect(shareCalls, 0);
+    expect(find.textContaining('这条没有原文链接'), findsOneWidget);
+  });
+
+  testWidgets('分享失败时不静默，展示提示', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem()]);
+    final state = await buildState(api);
+
+    await pumpDetail(
+      tester,
+      state: state,
+      item: fakeItem(),
+      onShare: (_, _) async => false,
+    );
+
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('没有应用能分享这个链接'), findsOneWidget);
+  });
+
+  test('shareItem 通过 MethodChannel 传 title 与 url', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('top.zichuanlan.radar/share');
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        calls.add(call);
+        return true;
+      },
+    );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
+    );
+
+    final ok = await shareItem('  Epic 喜加一  ', ' https://store.epicgames.com/p/alan-wake-2 ');
+
+    expect(ok, isTrue);
+    expect(calls, hasLength(1));
+    expect(calls.single.method, 'share');
+    expect(calls.single.arguments, {
+      'title': 'Epic 喜加一',
+      'url': 'https://store.epicgames.com/p/alan-wake-2',
+    });
+  });
+
+  // 360 宽、放大字号下动作栏不能纵向溢出：4 字标签（取消收藏/标记已读）曾把
+  // 固定 48 高的 Column 顶出；「打开原文」在 1.3× 起被硬裁。1.2 / 1.3 / 1.5 各验一次。
+  for (final scale in const [1.2, 1.3, 1.5]) {
+    testWidgets('360 宽、$scale× 字号下动作栏不溢出且按钮宽 56', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final api = FakeRadarApi(items: [fakeItem(starred: true, read: true)]);
+      final state = await buildState(api);
+      await pumpDetail(tester, state: state, item: fakeItem(starred: true, read: true));
+
+      expect(tester.takeException(), isNull, reason: '放大字号下动作栏不应溢出');
+      expect(find.text('取消收藏'), findsOneWidget);
+      expect(find.text('标记已读'), findsOneWidget);
+      final boxes = tester
+          .widgetList<SizedBox>(find.ancestor(of: find.text('取消收藏'), matching: find.byType(SizedBox)))
+          .where((box) => box.width == 56);
+      expect(boxes, isNotEmpty, reason: '动作按钮宽度要保持基线 56');
+
+      // 小动作标签单行省略，不折两行顶高按钮。
+      final starLabel = tester.widget<Text>(find.text('取消收藏'));
+      expect(starLabel.maxLines, 1);
+      expect(starLabel.overflow, TextOverflow.ellipsis);
+
+      // 「打开原文」大字号下不能被硬裁：走 FittedBox 缩放 + ellipsis 兜底。
+      final openLabel = find.text('打开原文');
+      expect(tester.widget<Text>(openLabel).overflow, TextOverflow.ellipsis);
+      expect(tester.getSize(openLabel).width, greaterThan(0));
+    });
+  }
 }

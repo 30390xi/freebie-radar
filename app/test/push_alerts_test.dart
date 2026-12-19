@@ -329,4 +329,123 @@ void main() {
     await guest.setRead(fakeItem(id: 43), true);
     expect(host.cancelledIds, [42, 43], reason: '游客只落本地，也要取消本机通知');
   });
+
+  test('通知快捷动作「收藏 / 关闭」：调接口处理并清掉通知，不打开详情', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 42), fakeItem(id: 43)])..loggedIn = true;
+    final host = NoopPushNotificationHost();
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+    final opened = <int>[];
+    state.pushOpenItems.listen(opened.add);
+    await state.start();
+    final changes = <PushItemStateChanged>[];
+    state.pushItemStateChanges.listen(changes.add);
+    await state.start();
+
+    host.triggerNotificationAction(42, 'star');
+    await waitUntil(() => host.cancelledIds.length == 1);
+    host.triggerNotificationAction(43, 'hide');
+    await waitUntil(() => host.cancelledIds.length == 2);
+
+    expect(api.patches, [
+      (id: 42, starred: true, read: null, hidden: null),
+      (id: 43, starred: null, read: null, hidden: true),
+    ]);
+    expect(host.cancelledIds, [42, 43]);
+    expect(opened, isEmpty);
+    await waitUntil(() => changes.length == 2);
+    expect(
+      changes.map((c) => (c.itemId, c.action)).toList(),
+      [(42, 'star'), (43, 'hide')],
+      reason: '动作成功后要发状态变更事件，前台 UI 才能刷新',
+    );
+  });
+
+  test('通知快捷动作在未登录或条目不存在时静默降级：不写接口也不清通知', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 42)]);
+    final host = NoopPushNotificationHost();
+    final guest = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore(),
+      pushHost: host,
+    );
+    final notices = <String>[];
+    guest.pushNotices.listen(notices.add);
+    await guest.start();
+
+    host.triggerNotificationAction(42, 'star');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.patches, isEmpty);
+    expect(host.cancelledIds, isEmpty);
+    expect(notices, isEmpty);
+
+    await guest.login('lan', 'secret');
+    host.triggerNotificationAction(999, 'hide');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.patches, isEmpty);
+    expect(host.cancelledIds, isEmpty);
+    expect(notices, isEmpty);
+  });
+
+  test('冷启动待处理的通知快捷动作：启动后按顺序执行并清通知', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11), fakeItem(id: 12)])..loggedIn = true;
+    final host = NoopPushNotificationHost()
+      ..pendingActions.addAll(const [
+        PendingNotificationAction(itemId: 11, action: 'star'),
+        PendingNotificationAction(itemId: 12, action: 'hide'),
+      ]);
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    await state.start();
+    await waitUntil(() => host.cancelledIds.length == 2);
+
+    expect(api.patches, [
+      (id: 11, starred: true, read: null, hidden: null),
+      (id: 12, starred: null, read: null, hidden: true),
+    ]);
+    expect(host.cancelledIds, [11, 12]);
+    expect(await host.takePendingNotificationAction(), isNull);
+  });
+
+  test('冷启动 bootstrap 失败时保留原生快捷动作队列，reload 成功后补执行', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..bootstrapError = 'offline';
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(const PendingNotificationAction(itemId: 11, action: 'star'));
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    await state.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.patches, isEmpty, reason: '未登录时不能写接口');
+    expect(host.pendingActions, hasLength(1), reason: '未登录不能抽干原生队列，否则动作永久丢失');
+    expect(host.cancelledIds, isEmpty);
+
+    api
+      ..loggedIn = true
+      ..bootstrapError = null;
+    await state.reload();
+    await waitUntil(() => host.cancelledIds.length == 1);
+
+    expect(api.patches, [(id: 11, starred: true, read: null, hidden: null)]);
+    expect(host.cancelledIds, [11]);
+    expect(host.pendingActions, isEmpty);
+  });
 }

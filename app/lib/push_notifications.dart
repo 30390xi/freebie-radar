@@ -14,6 +14,14 @@ class PushNotification {
   final String? body;
 }
 
+/// 冷启动或后台动作留下的待处理通知快捷动作。
+class PendingNotificationAction {
+  const PendingNotificationAction({required this.itemId, required this.action});
+
+  final int itemId;
+  final String action;
+}
+
 /// 通知与前台服务的宿主。抽成接口是为了：
 ///   1. 单元测试注入假实现（不碰 Android 平台通道）；
 ///   2. 非 Android 平台直接 no-op（本项目只做 Android）。
@@ -46,6 +54,12 @@ abstract class PushNotificationHost {
 
   /// App 存活期间点了常驻通知的「关闭提醒」。
   void setOnDisabledByUser(void Function()? handler);
+
+  /// 冷启动：通知快捷动作留下的 item id + action（取一次就清）。
+  Future<PendingNotificationAction?> takePendingNotificationAction();
+
+  /// App 存活期间点了通知上的快捷动作（`star` / `hide`）。
+  void setOnNotificationAction(void Function(int id, String action)? handler);
 }
 
 /// 平台通道：`top.zichuanlan.radar/push`（MainActivity.kt 与 PushService.kt 那一侧）。
@@ -66,6 +80,8 @@ class AndroidPushNotificationHost implements PushNotificationHost {
   void Function(int itemId)? _onOpenItem;
   void Function(bool running)? _onServiceState;
   void Function()? _onDisabledByUser;
+  void Function(int id, String action)? _onNotificationAction;
+  final List<PendingNotificationAction> _bufferedActions = [];
 
   Future<Object?> _handlePlatformCall(MethodCall call) async {
     switch (call.method) {
@@ -76,6 +92,15 @@ class AndroidPushNotificationHost implements PushNotificationHost {
         _onServiceState?.call(call.arguments == true);
       case 'disabledByUser':
         _onDisabledByUser?.call();
+      case 'notificationAction':
+        final args = call.arguments;
+        if (args is Map) {
+          final id = (args['id'] as num?)?.toInt();
+          final action = args['action'] as String?;
+          if (id != null && id > 0 && action != null && action.isNotEmpty) {
+            _dispatchNotificationAction(id, action);
+          }
+        }
     }
     return null;
   }
@@ -169,6 +194,23 @@ class AndroidPushNotificationHost implements PushNotificationHost {
   }
 
   @override
+  Future<PendingNotificationAction?> takePendingNotificationAction() async {
+    if (!_supported) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('takePendingNotificationAction');
+      if (raw == null) return null;
+      final id = (raw['id'] as num?)?.toInt();
+      final action = raw['action'] as String?;
+      if (id == null || id <= 0 || action == null || action.isEmpty) return null;
+      return PendingNotificationAction(itemId: id, action: action);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
   void setOnOpenItem(void Function(int itemId)? handler) => _onOpenItem = handler;
 
   @override
@@ -176,6 +218,26 @@ class AndroidPushNotificationHost implements PushNotificationHost {
 
   @override
   void setOnDisabledByUser(void Function()? handler) => _onDisabledByUser = handler;
+
+  void _dispatchNotificationAction(int id, String action) {
+    final handler = _onNotificationAction;
+    if (handler != null) {
+      handler(id, action);
+      return;
+    }
+    _bufferedActions.add(PendingNotificationAction(itemId: id, action: action));
+  }
+
+  @override
+  void setOnNotificationAction(void Function(int id, String action)? handler) {
+    _onNotificationAction = handler;
+    if (handler == null || _bufferedActions.isEmpty) return;
+    final pending = List<PendingNotificationAction>.from(_bufferedActions);
+    _bufferedActions.clear();
+    for (final item in pending) {
+      handler(item.itemId, item.action);
+    }
+  }
 }
 
 /// 非 Android / 测试默认实现。
@@ -190,6 +252,8 @@ class NoopPushNotificationHost implements PushNotificationHost {
   bool startResult = true;
   /// 被取消的通知 id（已读后应出现在这里）。
   final List<int> cancelledIds = [];
+  /// 冷启动待处理的通知快捷动作队列（测试用）。
+  final List<PendingNotificationAction> pendingActions = [];
 
   @override
   Future<bool> start() async {
@@ -224,9 +288,16 @@ class NoopPushNotificationHost implements PushNotificationHost {
     return value;
   }
 
+  @override
+  Future<PendingNotificationAction?> takePendingNotificationAction() async {
+    if (pendingActions.isNotEmpty) return pendingActions.removeAt(0);
+    return null;
+  }
+
   void Function(int itemId)? _onOpenItem;
   void Function(bool running)? _onServiceState;
   void Function()? _onDisabledByUser;
+  void Function(int id, String action)? _onNotificationAction;
 
   /// 测试用：模拟用户点了通知。
   void openItem(int itemId) => _onOpenItem?.call(itemId);
@@ -237,6 +308,9 @@ class NoopPushNotificationHost implements PushNotificationHost {
   /// 测试用：模拟前台服务起停。
   void emitServiceState(bool running) => _onServiceState?.call(running);
 
+  /// 测试用：模拟用户点了通知快捷动作（`star` / `hide`）。
+  void triggerNotificationAction(int id, String action) => _onNotificationAction?.call(id, action);
+
   @override
   void setOnOpenItem(void Function(int itemId)? handler) => _onOpenItem = handler;
 
@@ -245,4 +319,7 @@ class NoopPushNotificationHost implements PushNotificationHost {
 
   @override
   void setOnDisabledByUser(void Function()? handler) => _onDisabledByUser = handler;
+
+  @override
+  void setOnNotificationAction(void Function(int id, String action)? handler) => _onNotificationAction = handler;
 }

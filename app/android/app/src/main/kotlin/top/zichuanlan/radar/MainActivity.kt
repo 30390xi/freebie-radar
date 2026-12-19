@@ -61,6 +61,9 @@ class MainActivity : FlutterActivity() {
         pushChannel = push
         PushService.onStateChanged = { running -> push.invokeMethod("serviceState", running) }
         PushService.onDisabledByUser = { push.invokeMethod("disabledByUser", true) }
+        PushActionReceiver.onAction = { id, action ->
+            push.invokeMethod("notificationAction", mapOf("id" to id, "action" to action))
+        }
         push.setMethodCallHandler { call, result ->
             when (call.method) {
                 "start" -> {
@@ -94,6 +97,12 @@ class MainActivity : FlutterActivity() {
                 }
                 // 冷启动时通知点击发生在 Flutter 建好之前：按点击顺序排队，Dart 启动后循环取空
                 "takePendingItemId" -> result.success(pendingItems.take())
+                "takePendingNotificationAction" -> {
+                    val pending = PushActionReceiver.pendingActions.take()
+                    result.success(
+                        pending?.let { mapOf("id" to it.itemId, "action" to it.action) },
+                    )
+                }
                 // 常驻通知上点过「关闭提醒」：App 不在前台时收不到回调，这里兜底
                 "takeDisabledByUser" -> {
                     val disabled = PushService.disabledByUser
@@ -103,6 +112,23 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "share" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val url = call.argument<String>("url")?.trim().orEmpty()
+                        if (url.isEmpty()) {
+                            result.success(false)
+                        } else {
+                            val text = if (title.isEmpty()) url else "$title\n$url"
+                            result.success(shareText(text, title))
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     override fun onDestroy() {
@@ -112,6 +138,7 @@ class MainActivity : FlutterActivity() {
         pushChannel = null
         PushService.onStateChanged = null
         PushService.onDisabledByUser = null
+        PushActionReceiver.onAction = null
         super.onDestroy()
     }
 
@@ -159,9 +186,24 @@ class MainActivity : FlutterActivity() {
         pending?.success(if (granted) startServiceSafely() else false)
     }
 
+    private fun shareText(text: String, title: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
+        }
+        return try {
+            startActivity(Intent.createChooser(send, "分享"))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
         private const val AUTH_CHANNEL = "top.zichuanlan.radar/auth_links"
         private const val PUSH_CHANNEL = "top.zichuanlan.radar/push"
+        private const val SHARE_CHANNEL = "top.zichuanlan.radar/share"
         private const val REQUEST_NOTIFICATIONS = 4101
     }
 }

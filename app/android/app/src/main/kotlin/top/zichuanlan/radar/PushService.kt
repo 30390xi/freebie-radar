@@ -99,6 +99,9 @@ class PushService : Service() {
         const val GROUP_SUMMARY_ID = 4202
         const val ACTION_DISABLE = "top.zichuanlan.radar.push.DISABLE"
         const val EXTRA_ITEM_ID = "radar_item_id"
+        const val ACTION_ITEM_STAR = "top.zichuanlan.radar.push.ITEM_STAR"
+        const val ACTION_ITEM_HIDE = "top.zichuanlan.radar.push.ITEM_HIDE"
+        const val EXTRA_ACTION = "radar_item_action"
 
         /** 进程内状态：Flutter 侧 isRunning / UI 用得到，不落盘。 */
         @Volatile
@@ -170,12 +173,45 @@ class PushService : Service() {
                 .setAutoCancel(true)
                 .setContentIntent(pending)
                 .setGroup(GROUP_ITEMS)
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, android.R.drawable.btn_star_big_off),
+                        "收藏",
+                        itemActionPendingIntent(context, itemId, ACTION_ITEM_STAR, PushActionReceiver.ACTION_STAR),
+                    ).build(),
+                )
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
+                        "关闭",
+                        itemActionPendingIntent(context, itemId, ACTION_ITEM_HIDE, PushActionReceiver.ACTION_HIDE),
+                    ).build(),
+                )
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 @Suppress("DEPRECATION")
                 builder.setPriority(Notification.PRIORITY_DEFAULT)
             }
             manager.notify(itemId, builder.build())
             postGroupSummary(context)
+        }
+
+        private fun itemActionPendingIntent(
+            context: Context,
+            itemId: Int,
+            intentAction: String,
+            actionName: String,
+        ): PendingIntent {
+            val intent = Intent(context, PushActionReceiver::class.java).apply {
+                action = intentAction
+                putExtra(EXTRA_ITEM_ID, itemId)
+                putExtra(EXTRA_ACTION, actionName)
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                itemId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         /** 汇总条：同组条目通知收在一起；每次发新条目都刷一次。 */

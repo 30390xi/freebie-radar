@@ -39,6 +39,9 @@ class _FeedPageState extends State<FeedPage> {
   /// 每个频道一个 GlobalKey：选中项要能被滚进视口（首帧进入时也一样）。
   final Map<String, GlobalKey> _pillKeys = <String, GlobalKey>{};
   Timer? _debounce;
+  StreamSubscription<PushItemStateChanged>? _pushStateSub;
+  final List<PushItemStateChanged> _pendingPushActions = <PushItemStateChanged>[];
+  bool _initialLoadDone = false;
   bool _lastLoggedIn = false;
 
   @override
@@ -47,12 +50,23 @@ class _FeedPageState extends State<FeedPage> {
     _state = AppScope.read(context);
     _lastLoggedIn = _state.isLoggedIn;
     _state.addListener(_onAppStateChanged);
+    _pushStateSub = _state.pushItemStateChanges.listen(_onPushItemStateChanged);
     _controller = FeedController(
       api: _state.api,
       initialQuery: FeedQuery(preset: _initialPreset(), limit: 20),
     );
     _scrollController.addListener(_onScroll);
-    _controller.load();
+    // 冷启动时动作事件可能早于这里订阅：先取空排队事件，等首次列表加载完再重放
+    // （在空列表上改状态/删行都是 no-op，直接调会丢掉）。
+    _pendingPushActions.addAll(_state.takeQueuedPushItemActions());
+    _controller.load().then((_) {
+      if (!mounted) return;
+      _initialLoadDone = true;
+      for (final event in _pendingPushActions) {
+        _onPushItemStateChanged(event);
+      }
+      _pendingPushActions.clear();
+    });
     _state.rememberPreset(_controller.query.preset);
     // 首帧就把上次停留的频道滚进视口：横向滚走的频道条会让用户以为没选中。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -76,6 +90,7 @@ class _FeedPageState extends State<FeedPage> {
   @override
   void dispose() {
     _state.removeListener(_onAppStateChanged);
+    _pushStateSub?.cancel();
     _debounce?.cancel();
     _scrollController.dispose();
     _channelScrollController.dispose();
@@ -99,6 +114,21 @@ class _FeedPageState extends State<FeedPage> {
       return;
     }
     _controller.refresh();
+  }
+
+  /// 通知快捷动作成功后同步当前列表：收藏改状态，关闭直接移除（服务端已按 hidden 过滤）。
+  void _onPushItemStateChanged(PushItemStateChanged event) {
+    if (!mounted) return;
+    if (!_initialLoadDone) {
+      // 首次列表还没回来：落在空列表上等于丢掉，排队等加载完重放
+      _pendingPushActions.add(event);
+      return;
+    }
+    if (event.action == 'hide') {
+      _controller.removeItem(event.itemId);
+    } else if (event.action == 'star') {
+      _controller.applyItemState(event.itemId, starred: true);
+    }
   }
 
   void _onScroll() {

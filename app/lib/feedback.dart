@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -13,6 +14,27 @@ Future<bool> openExternalUrl(String url) async {
   try {
     return await launchUrl(uri, mode: LaunchMode.externalApplication);
   } on Object {
+    return false;
+  }
+}
+
+const MethodChannel _shareChannel = MethodChannel('top.zichuanlan.radar/share');
+
+/// 调起系统分享表发送「标题 + 原文链接」。
+///
+/// 返回 false 表示无法调起分享表；调用方要把这件事告诉用户，不静默失败。
+Future<bool> shareItem(String title, String url) async {
+  final cleanUrl = url.trim();
+  if (cleanUrl.isEmpty) return false;
+  try {
+    return await _shareChannel.invokeMethod<bool>('share', {
+          'title': title.trim(),
+          'url': cleanUrl,
+        }) ??
+        false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
     return false;
   }
 }

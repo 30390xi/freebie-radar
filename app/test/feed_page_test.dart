@@ -4,18 +4,25 @@ import 'package:radar/api.dart';
 import 'package:radar/app_state.dart';
 import 'package:radar/feed_query.dart';
 import 'package:radar/main.dart';
+import 'package:radar/push_notifications.dart';
 import 'package:radar/storage.dart';
 import 'package:radar/widgets/item_tile.dart';
 
 import 'support/fake_api.dart';
 
 /// 把整棵树跑起来（含启动流程），返回建好的 AppState。
-Future<AppState> pumpApp(WidgetTester tester, FakeRadarApi api, {MemoryKeyValueStore? store}) async {
+Future<AppState> pumpApp(
+  WidgetTester tester,
+  FakeRadarApi api, {
+  MemoryKeyValueStore? store,
+  PushNotificationHost? pushHost,
+}) async {
   final state = AppState(
     prefs: LocalPrefs(store ?? MemoryKeyValueStore()),
     baseUrl: 'http://radar.test',
     apiFactory: (_, _) => api,
     sessionFactory: (_) => MemorySessionCookieStore(),
+    pushHost: pushHost,
   );
   await tester.pumpWidget(RadarApp(state: state));
   await tester.pumpAndSettle();
@@ -199,5 +206,34 @@ void main() {
 
     final ids = tester.widgetList<ItemTile>(find.byType(ItemTile)).map((tile) => tile.item.id).toList();
     expect(ids, [1, 2, 3], reason: '撤销要插回原位置，不是插到顶部');
+  });
+
+  testWidgets('通知快捷动作成功后列表同步刷新：收藏更新星标，关闭移出列表', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条'), fakeItem(id: 2, title: '第二条')])
+      ..loggedIn = true;
+    final host = NoopPushNotificationHost();
+    await pumpApp(tester, api, pushHost: host);
+    expect(find.byType(ItemTile), findsNWidgets(2));
+
+    host.triggerNotificationAction(1, 'star');
+    await tester.pumpAndSettle();
+    final starred = tester.widgetList<ItemTile>(find.byType(ItemTile)).firstWhere((tile) => tile.item.id == 1);
+    expect(starred.item.starred, isTrue, reason: '通知栏收藏后列表里的那条要立刻显示已收藏');
+
+    host.triggerNotificationAction(2, 'hide');
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemTile), findsOneWidget, reason: '通知栏关闭后那条要从列表移除');
+    expect(find.text('第二条'), findsNothing);
+  });
+
+  testWidgets('冷启动排队的通知快捷动作在列表加载后生效', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条'), fakeItem(id: 2, title: '第二条')])
+      ..loggedIn = true;
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(const PendingNotificationAction(itemId: 2, action: 'hide'));
+    await pumpApp(tester, api, pushHost: host);
+
+    expect(find.byType(ItemTile), findsOneWidget, reason: '动作早于订阅也要排队等列表加载后重放');
+    expect(find.text('第二条'), findsNothing);
   });
 }

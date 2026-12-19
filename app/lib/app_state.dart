@@ -11,6 +11,17 @@ import 'push_notifications.dart';
 import 'push_socket.dart';
 import 'storage.dart';
 
+/// 通知快捷动作成功后的状态变更事件：只用来刷新前台 UI（收藏 → applyItemState，
+/// 关闭 → removeItem），不携带导航语义，与 [AppState.pushOpenItems] 分开。
+class PushItemStateChanged {
+  const PushItemStateChanged({required this.itemId, required this.action});
+
+  final int itemId;
+
+  /// 已成功执行的快捷动作：`star` / `hide`。
+  final String action;
+}
+
 /// 创建长连接客户端；测试注入假连接时替换它。
 typedef PushSocketFactory = PushSocketClient Function({
   required String baseUrl,
@@ -113,7 +124,9 @@ class AppState extends ChangeNotifier {
   PushSocketClient? _pushSocket;
   final StreamController<int> _pushOpenItems = StreamController<int>.broadcast();
   final StreamController<String> _pushNotices = StreamController<String>.broadcast();
+  final StreamController<PushItemStateChanged> _pushItemStateChanges = StreamController<PushItemStateChanged>.broadcast();
   int? _queuedPushItemId;
+  final List<PushItemStateChanged> _queuedPushItemActions = <PushItemStateChanged>[];
 
   String get baseUrl => _baseUrl;
 
@@ -157,11 +170,21 @@ class AppState extends ChangeNotifier {
   /// 推送设置页订阅它弹 SnackBar；不接 `pushOpenItems`，永远不会跳详情。
   Stream<String> get pushNotices => _pushNotices.stream;
 
+  /// 通知快捷动作（收藏 / 关闭）成功后的状态变更；列表页订阅后同步本地行。
+  Stream<PushItemStateChanged> get pushItemStateChanges => _pushItemStateChanges.stream;
+
   /// 冷启动时通知点击可能早于订阅者：这里取一次排队的 id。
   int? takeQueuedPushItem() {
     final id = _queuedPushItemId;
     _queuedPushItemId = null;
     return id;
+  }
+
+  /// 冷启动时通知快捷动作可能早于列表订阅：把排队的事件一次取空。
+  List<PushItemStateChanged> takeQueuedPushItemActions() {
+    final queued = List<PushItemStateChanged>.of(_queuedPushItemActions);
+    _queuedPushItemActions.clear();
+    return queued;
   }
 
   AppUser? get user => _bootstrap?.user;
@@ -193,12 +216,24 @@ class AppState extends ChangeNotifier {
     await _syncPushAlerts();
   }
 
+  /// 把原生侧冷启动留下的通知快捷动作按顺序执行。未登录时不抽干队列：
+  /// bootstrap 失败/会话过期时抽干会永久丢掉动作，等 reload / 登录成功后再 drain。
+  Future<void> _drainPendingNotificationActions() async {
+    if (!isLoggedIn) return;
+    while (true) {
+      final pending = await _pushHost.takePendingNotificationAction();
+      if (pending == null) break;
+      unawaited(_runNotificationAction(pending.itemId, pending.action));
+    }
+  }
+
   /// 启动时的推送状态恢复：开关偏好、通知点击留下的 item id、常驻通知上的「关闭提醒」。
   Future<void> _initPushAlerts() async {
     _pushAlertsEnabled = await prefs.readPushAlertsEnabled();
     _lastSeenPushItemId = await prefs.readLastSeenPushItemId();
     _pushHost.setOnOpenItem(_openPushItem);
     _pushHost.setOnDisabledByUser(() => unawaited(setPushAlertsEnabled(false)));
+    _pushHost.setOnNotificationAction(_handleNotificationAction);
     // 冷启动前可能连着点了好几条通知：原生侧是队列，这里按顺序取空，
     // 只取一个会让先点的那条永远打不开。
     while (true) {
@@ -206,6 +241,7 @@ class AppState extends ChangeNotifier {
       if (pending == null) break;
       _openPushItem(pending);
     }
+    await _drainPendingNotificationActions();
     if (await _pushHost.takeDisabledByUser()) {
       _pushAlertsEnabled = false;
       await prefs.writePushAlertsEnabled(false);
@@ -256,6 +292,7 @@ class AppState extends ChangeNotifier {
     await _syncTaxonomy(force: true);
     _loading = false;
     notifyListeners();
+    await _drainPendingNotificationActions();
   }
 
   /// 登录成功后刷新身份（`isAdmin`、游客隐藏分类都在 bootstrap 里）。
@@ -271,6 +308,7 @@ class AppState extends ChangeNotifier {
     await _syncTaxonomy(force: false);
     notifyListeners();
     await _syncPushAlerts();
+    await _drainPendingNotificationActions();
   }
 
   /// 发起第三方登录：生成 PKCE 凭据、把 verifier 落盘，返回要交给系统浏览器的地址。
@@ -487,6 +525,7 @@ class AppState extends ChangeNotifier {
     unawaited(_pushHost.stop());
     unawaited(_pushOpenItems.close());
     unawaited(_pushNotices.close());
+    unawaited(_pushItemStateChanges.close());
     super.dispose();
   }
 
@@ -526,6 +565,37 @@ class AppState extends ChangeNotifier {
       await _pushHost.cancel(id);
     } on Object {
       // 通知宿主不可用：忽略
+    }
+  }
+
+  void _handleNotificationAction(int id, String action) {
+    unawaited(_runNotificationAction(id, action));
+  }
+
+  /// 通知快捷动作：按 id 取条目后执行收藏 / 关闭，成功后清通知；失败或未登录静默降级。
+  Future<void> _runNotificationAction(int id, String action) async {
+    if (id <= 0 || !isLoggedIn) return;
+    if (action != 'star' && action != 'hide') return;
+    try {
+      final item = await _api.item(id);
+      switch (action) {
+        case 'star':
+          await setStarred(item, true);
+        case 'hide':
+          await setHidden(item, true);
+      }
+      await _cancelPush(id);
+      if (!_pushItemStateChanges.isClosed) {
+        final event = PushItemStateChanged(itemId: id, action: action);
+        if (_pushItemStateChanges.hasListener) {
+          _pushItemStateChanges.add(event);
+        } else {
+          // 冷启动：动作早于列表订阅，排队等 FeedPage 订阅后取空
+          _queuedPushItemActions.add(event);
+        }
+      }
+    } on Object {
+      // 未登录 / 权限失效 / 网络或条目不存在：静默降级，不弹提示也不造登录引导
     }
   }
 
