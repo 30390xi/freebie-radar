@@ -469,8 +469,8 @@ test("v55 迁移回填：老库已有成功运行或已有条目的源自动回�
 test("P0 SEEDS、rss-ggdeals 双 feed 拆分与 /api/sources region 元数据契约", async () => {
   const ids = SEEDS.map((s) => s.id);
   assert.equal(new Set(ids).size, ids.length, "SEEDS 中不得有重复 id");
-  assert.equal(SEEDS.length, 138, "基线 117 + P0 新增 19 + P1 新增 2 = 138");
-  assert.equal(SEEDS.filter((s) => s.enabled !== false).length, 57, "默认开启：52 + 5 + 0 = 57");
+  assert.equal(SEEDS.length, 139, "基线 117 + P0 新增 19 + P1 新增 2 + rss-ai-aimodeldb 1 = 139");
+  assert.equal(SEEDS.filter((s) => s.enabled !== false).length, 58, "默认开启：52 + 5 + 0 + rss-ai-aimodeldb 1 = 58");
   assert.equal(SEEDS.filter((s) => s.enabled === false).length, 81, "默认关闭：65 + 14 + 2 = 81");
 
   const bankcardIds = [
