@@ -934,6 +934,13 @@ const MIGRATIONS: MigrationEntry[] = [
    */
   // v57 含数据写入（settings.channels 与 items），不使用 guarded()，避免吞掉 duplicate column 推进 user_version
   (conn) => repairBankcardCategoryMigration(conn),
+  /**
+   * v58：`source_seed_versions` 缺表自愈。
+   * 这张表只在 v34 的迁移字符串里 CREATE TABLE IF NOT EXISTS，而 uv 已过 34 的半成品库
+   * 不会再跑 v34，ensureSources() 会撞 "no such table: source_seed_versions" 起不来。
+   * CREATE TABLE IF NOT EXISTS 天然幂等，回拨 user_version 重放安全。
+   */
+  guarded((conn) => repairSourceSeedVersionsTable(conn)),
 ];
 /**
  * 迁移链的段数 = 最新 user_version。
@@ -1415,6 +1422,21 @@ function repairSourceHealthTable(conn: DatabaseSync): void {
   }
 }
 
+/**
+ * v58：`source_seed_versions` 缺表自愈。DDL 与 v34 迁移字符串保持一致。
+ * uv 已过 34 却缺这张表的半成品库（v34 没跑完/被外部删表）不会再进 v34，
+ * ensureSources() 会撞 "no such table: source_seed_versions" 起不来。
+ */
+function repairSourceSeedVersionsTable(conn: DatabaseSync): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS source_seed_versions (
+      source_id  TEXT PRIMARY KEY,
+      hash       TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+}
+
 /** v56：为 `source_health` 补 `first_fail_at`（连续失败起始时间），重放安全。 */
 function repairSourceHealthBackoffColumns(conn: DatabaseSync): void {
   if (!tableExists(conn, "source_health")) repairSourceHealthTable(conn);
@@ -1621,6 +1643,8 @@ function structureRepairMigration(conn: DatabaseSync): void {
   repairSourceHealthTable(conn);
   // v56：数据源连续失败起始时间（24h 告警判定）
   repairSourceHealthBackoffColumns(conn);
+  // v58：种子指纹账本缺表自愈（uv 已过 34 的半成品库）
+  repairSourceSeedVersionsTable(conn);
   // v49/v57：仅自愈 dedup_bucket 虚拟列与索引（纯 DDL）；
   // repairBankcardCategoryMigration 属于一次性数据迁移，不挂入结构自愈，避免覆盖管理员后续手动取消勾选的 bankcard。
   repairItemsDedupBucket(conn);

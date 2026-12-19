@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { aiEnabled, config, pushEnabled } from "../config.ts";
-import { all, get, run, tx } from "../db.ts";
+import { all, get, run, tx, txImmediate } from "../db.ts";
 import { capKindByHost, demoteEditorialGoods, demoteOfflineCategory, enforceFreebieEvidence, enrichItem, FREEBIE_ONLY_SOURCES, isCategory, resolveKind, type Category, type ContentKind } from "../enrich/index.ts";
 import { calibrateScoreByObtain, resolveDbMergeKey } from "../enrich/alias.ts";
 import { getAiSettings, matchesEntryNoise, shouldPassSourceToAi, shouldReview, type AiVerdict } from "../enrich/ai.ts";
@@ -773,6 +773,9 @@ function seedFingerprint(s: SourceSeed): string {
 }
 
 export function ensureSources(seeds: SourceSeed[] = SEEDS): void {
+  // 整段一个写事务：138 个种子逐条自动提交 = 300+ 次 commit，写锁反复抢占导致启动期每条 1–4s。
+  // 用 IMMEDIATE 在开头就拿写锁：ensureSources 必然写，先读后升级在并发首启时会撞 SQLITE_BUSY。
+  txImmediate(() => {
   const now = new Date().toISOString();
   for (const s of seeds) {
     const fingerprint = seedFingerprint(s);
@@ -880,6 +883,7 @@ export function ensureSources(seeds: SourceSeed[] = SEEDS): void {
     run("UPDATE sources SET config = ? WHERE id = ? AND config = ?", nextCfg, id, oldCfg);
   }
   run("DELETE FROM sources WHERE id = 'mock-source' AND NOT EXISTS (SELECT 1 FROM items WHERE source_id = 'mock-source')");
+  });
 }
 
 export type RunSummary = {

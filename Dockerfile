@@ -36,6 +36,9 @@ COPY tsconfig.json ./
 RUN mkdir -p /data
 EXPOSE 8788
 VOLUME ["/data"]
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+# start-period 与 docker-compose.yml 对齐 30s：启动期要跑迁移 + 聚类缓存预热（2 核约 1.4s，
+# 到第一次 200 实测 8–9s），10s 只剩一口气；裸 docker run 时同样需要这段余量。
+# 注意：healthcheck 只标记 unhealthy，不会重启容器；真正杀进程的是看门狗/编排器。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8788/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "--no-warnings", "src/server/index.ts"]
