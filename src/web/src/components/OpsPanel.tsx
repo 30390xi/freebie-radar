@@ -492,6 +492,19 @@ export function loopbackStatusFetchInit(base: string, signal: AbortSignal): Requ
   return isLoopback ? ({ signal, targetAddressSpace: "loopback" } as RequestInit) : { signal };
 }
 
+/**
+ * 浏览器是否已拒绝本机回环网络权限（Chrome LNA 弹窗点「拒绝」）。
+ * `loopback-network` 不在标准 PermissionName 联合类型里，也不一定被支持：查询抛错或状态未知一律当「未拒绝」。
+ */
+export async function loopbackPermissionDenied(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions.query({ name: "loopback-network" } as unknown as PermissionDescriptor);
+    return status?.state === "denied";
+  } catch {
+    return false;
+  }
+}
+
 export function OpsPanel({
   sources,
   runs,
@@ -685,7 +698,12 @@ export function OpsPanel({
       if (!probe.ok) throw new Error("not ok");
     } catch {
       setShowIngestGuide(true);
-      onNotify?.(t("未检测到本机回环助手（请按下方指引先启动，Cookie 绝不上传）"));
+      const denied = await loopbackPermissionDenied();
+      onNotify?.(
+        denied
+          ? t("浏览器已拒绝访问本机回环网络，请在站点权限里允许「本地网络访问」后重试（Cookie 绝不上传）")
+          : t("未检测到本机回环助手（请按下方指引先启动，Cookie 绝不上传）"),
+      );
       return;
     }
     const target = new URL(base + "/login");

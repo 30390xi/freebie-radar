@@ -218,14 +218,13 @@ async function fetchChannels(signal?: AbortSignal): Promise<ChannelsPayload | nu
     return null;
   }
 }
-
 /** 取配置的超时：卡住的请求必须能落到 error（`loading` 是死路的话前台会永远转圈，只有整页刷新能救）。 */
 const CHANNELS_TIMEOUT_MS = 8000;
 
 /** 带超时的取配置；超时/失败/被 abort 一律返回 null，由调用方落到 error 态并给重试入口。 */
-async function fetchChannelsBounded(signal?: AbortSignal): Promise<ChannelsPayload | null> {
+export async function fetchChannelsBounded(signal?: AbortSignal, timeoutMs = CHANNELS_TIMEOUT_MS): Promise<ChannelsPayload | null> {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), CHANNELS_TIMEOUT_MS);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   const relay = () => ac.abort();
   signal?.addEventListener("abort", relay, { once: true });
   try {
@@ -390,6 +389,8 @@ export function App() {
       if (ac.signal.aborted) return;
       if (!data) { setChannelsStatus("error"); return; }
       applyChannels(data);
+    }).catch(() => {
+      if (!ac.signal.aborted) setChannelsStatus("error");
     });
     return () => ac.abort();
   }, [channelsNonce, applyChannels]);
@@ -1251,7 +1252,7 @@ export function App() {
     <div className="flex min-w-0 items-center gap-1">
       <button type="button" onClick={() => handleTab("me")} aria-label={t("打开个人中心")} title={t("个人中心与推送渠道")} className="flex min-w-0 items-center gap-1 rounded hover:bg-ink-100">
       {me.avatarUrl ? (
-        <img src={me.avatarUrl} alt="" className="h-6 w-6 shrink-0 rounded-full border border-ink-200" />
+        <img src={me.avatarUrl} alt="" width={24} height={24} referrerPolicy="no-referrer" className="h-6 w-6 shrink-0 rounded-full border border-ink-200" />
       ) : (
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-100 text-[11px] font-semibold text-ink-600">
           {(me.name ?? me.username).slice(0, 1).toUpperCase()}
@@ -2182,9 +2183,10 @@ export function App() {
                       : "grid grid-cols-1 gap-3.5 px-3.5 py-3 md:grid-cols-2 sm:px-6 sm:py-4")
                   }
                 >
-                  {visible.map((item) => (
+                  {visible.map((item, index) => (
                     <ItemCard
                       canLike={canLike}
+                      priority={index < 4}
                       key={item.id}
                       item={item}
                       sourceName={sourceName}

@@ -4084,9 +4084,19 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     }
   }
 
+/** RFC 9110 弱比较：If-None-Match 可能是逗号分隔多值、带 W/ 弱前缀或 *；忽略 W/ 后逐项比对当前 ETag。 */
+function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const strip = (value: string) => value.trim().replace(/^W\//i, "");
+  const current = strip(etag);
+  return header.split(",").some((part) => {
+    const tag = part.trim();
+    return tag === "*" || strip(tag) === current;
+  });
+}
   function sendFeed(c: any, items: RssItem[], title: string, description: string, selfPath: string, salt: string) {
     const etag = rssEtag(items, salt);
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    if (ifNoneMatchHit(c.req.header("if-none-match"), etag)) return c.body(null, 304);
     const xml = buildRssXml(items, {
       title,
       link: baseUrl(c) + "/",

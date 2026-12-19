@@ -385,6 +385,7 @@ function CoverImage({
         src={src}
         alt=""
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
@@ -406,6 +407,7 @@ export function ItemCard({
   expanded,
   relatedItems,
   canLike = false,
+  priority = false,
 }: {
   item: Item;
   sourceName: (id: string) => string;
@@ -418,6 +420,8 @@ export function ItemCard({
   relatedItems?: (Item & { sourceName?: string })[];
   /** 公开站登录用户、以及自建站（单用户，写 items 全局列）显示点赞；公开站访客不显示 */
   canLike?: boolean;
+  /** 首屏前几张卡片免 lazy，避免拖慢 LCP */
+  priority?: boolean;
 }) {
   const exp = expiresLabel(item.expires_at);
   const codes = Array.isArray(item.codes) ? item.codes : [];
@@ -469,7 +473,8 @@ export function ItemCard({
           <img
             src={item.image_url!}
             alt=""
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            decoding="async"
             referrerPolicy="no-referrer"
             onLoad={() => setImgReady(true)}
             onError={() => setImgBroken(true)}

@@ -44,6 +44,8 @@ export function useExternalSearch(
   const skipCache = opts.skipCache === true;
   const nonce = opts.nonce ?? 0;
   const startedAt = useRef(0);
+  // bfcache 恢复（pageshow persisted）时 effect 不会自动重跑，用计数把它 bump 起来重新订阅
+  const [resume, setResume] = useState(0);
 
   useEffect(() => {
     setStatuses([]);
@@ -80,8 +82,21 @@ export function useExternalSearch(
       setError((prev) => prev ?? "");
       es.close();
     };
-    return () => es.close();
-  }, [query, providerKey, skipCache, nonce]);
+    // 离开页面时显式关掉 SSE，活跃连接会阻止浏览器启用 BFCache
+    const onPageHide = () => es.close();
+    // 从 bfcache 恢复时连接已关且 effect 不会重跑：bump resume 触发重订阅
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setResume((n) => n + 1);
+    };
+    const pageTarget = typeof window !== "undefined" ? window : null;
+    pageTarget?.addEventListener("pagehide", onPageHide);
+    pageTarget?.addEventListener("pageshow", onPageShow);
+    return () => {
+      pageTarget?.removeEventListener("pagehide", onPageHide);
+      pageTarget?.removeEventListener("pageshow", onPageShow);
+      es.close();
+    };
+  }, [query, providerKey, skipCache, nonce, resume]);
 
   const finished = done !== null || error !== null;
   return { statuses, done, error, running: Boolean(query.trim()) && !finished };

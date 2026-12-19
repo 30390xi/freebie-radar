@@ -100,6 +100,16 @@ function parseAi(raw: string | null): { reason?: string; quality?: number } {
   }
 }
 
+/** 封面 URL 扩展名 → enclosure MIME；拿不到扩展名或认不出时回落 jpeg。 */
+function imageMime(url: string): string {
+  const ext = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(url)?.[1]?.toLowerCase();
+  switch (ext) {
+    case "png": return "image/png";
+    case "webp": return "image/webp";
+    case "gif": return "image/gif";
+    default: return "image/jpeg";
+  }
+}
 function priceLabel(item: RssItem): string | null {
   if (item.is_free === 1 || item.price === 0) return "免费";
   if (typeof item.price === "number" && item.price > 0) return (item.price < 1 ? "<¥1" : "¥" + Math.round(item.price));
@@ -154,7 +164,7 @@ export function buildRssXml(items: readonly RssItem[], opts: RssFeedOptions): st
   const now = new Date().toUTCString();
   const head = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:sy="http://purl.org/rss/1.0/modules/syndication/">',
     "<channel>",
     `<title>${escapeXml(opts.title)}</title>`,
     `<link>${escapeXml(opts.link)}</link>`,
@@ -162,6 +172,9 @@ export function buildRssXml(items: readonly RssItem[], opts: RssFeedOptions): st
     `<language>zh-CN</language>`,
     `<lastBuildDate>${now}</lastBuildDate>`,
     `<generator>freebie-radar</generator>`,
+    // 采集默认每 2 小时一轮（COLLECT_CRON=0 */2 * * *），轮询建议按同节奏
+    `<sy:updatePeriod>hourly</sy:updatePeriod>`,
+    `<sy:updateFrequency>2</sy:updateFrequency>`,
     `<atom:link href="${escapeXml(opts.selfUrl)}" rel="self" type="application/rss+xml"/>`,
   ];
   const body: string[] = [];
@@ -176,7 +189,7 @@ export function buildRssXml(items: readonly RssItem[], opts: RssFeedOptions): st
     body.push(`<category>${escapeXml(CATEGORY_LABEL[item.category ?? "other"] ?? "其它")}</category>`);
     body.push(`<dc:source>${escapeXml(item.source_id)}</dc:source>`);
     if (item.image_url && /^https?:\/\//i.test(item.image_url)) {
-      body.push(`<enclosure url="${escapeXml(item.image_url)}" type="image/jpeg" length="0"/>`);
+      body.push(`<enclosure url="${escapeXml(item.image_url)}" type="${imageMime(item.image_url)}" length="0"/>`);
     }
     body.push(`<description>${cdata(describe(item))}</description>`);
     body.push("</item>");

@@ -112,6 +112,11 @@ function isSecureRequest(c: Context): boolean {
   }
 }
 
+/** 删除 Cookie 时属性与签发保持一致（secure / httpOnly / sameSite / path），避免严格浏览器或代理下清不掉。 */
+function clearCookie(c: Context, name: string): void {
+  deleteCookie(c, name, { httpOnly: true, sameSite: "Lax", path: "/", secure: isSecureRequest(c) });
+}
+
 export function createSession(c: Context, userId: number): void {
   const id = randomToken(32);
   const now = new Date();
@@ -137,7 +142,7 @@ export function destroySession(c: Context): void {
     run("DELETE FROM sessions WHERE id = ?", id);
     disconnectPushSession(id);
   }
-  deleteCookie(c, SESSION_COOKIE, { path: "/" });
+  clearCookie(c, SESSION_COOKIE);
 }
 
 function userFromSession(c: Context): AuthUser | null {
@@ -591,7 +596,7 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
     const code = c.req.query("code") ?? "";
     const state = c.req.query("state") ?? "";
     const rawState = getCookie(c, STATE_COOKIE) ?? "";
-    deleteCookie(c, STATE_COOKIE, { path: "/" });
+    clearCookie(c, STATE_COOKIE);
     const statePayload = rawState ? verifySignedToken<OauthState>(rawState) : null;
     // app 标记只认签名 Cookie：第三方只把 state 原样带回，查询串谁都能拼
     const app = statePayload?.app === true;
@@ -649,7 +654,7 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
     const code = c.req.query("code") ?? "";
     const state = c.req.query("state") ?? "";
     const rawState = getCookie(c, STATE_COOKIE) ?? "";
-    deleteCookie(c, STATE_COOKIE, { path: "/" });
+    clearCookie(c, STATE_COOKIE);
     const statePayload = rawState ? verifySignedToken<OauthState>(rawState) : null;
     const app = statePayload?.app === true;
     if (!code) return loginFailure(c, app, "login-failed");
@@ -753,12 +758,12 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
     const existing = findUserByLinuxdoId(pending.profile.id);
     if (existing) {
       if (existing.disabled === 1) {
-        deleteCookie(c, PENDING_COOKIE, { path: "/" });
+        clearCookie(c, PENDING_COOKIE);
         return c.json({ error: "该账号已被站点停用" }, 403);
       }
       // 重复提交：已经建过号就直接登录，别让用户卡在补码页
       createSession(c, existing.id);
-      deleteCookie(c, PENDING_COOKIE, { path: "/" });
+      clearCookie(c, PENDING_COOKIE);
       return c.json({ ok: true, user: toAuthUser(existing) });
     }
 
@@ -769,7 +774,7 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
       return c.json({ error: redeemed.error }, 400);
     }
     createSession(c, row.id);
-    deleteCookie(c, PENDING_COOKIE, { path: "/" });
+    clearCookie(c, PENDING_COOKIE);
     return c.json({ ok: true, user: toAuthUser(row) });
   });
 

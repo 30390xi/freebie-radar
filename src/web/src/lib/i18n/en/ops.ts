@@ -67,6 +67,8 @@ export const EN_OPS: Record<string, string> = {
   "检查端口/服务": "check port / service",
   "未检测到本机回环助手（请按下方指引先启动，Cookie 绝不上传）":
     "Local loopback helper not found (start it with the guide below; cookies never leave your machine)",
+  "浏览器已拒绝访问本机回环网络，请在站点权限里允许「本地网络访问」后重试（Cookie 绝不上传）":
+    "The browser denied local loopback network access. Allow \"Local network access\" for this site and retry (cookies never leave your machine)",
   "VPS Cookie 托管采集（按需拉起无头 Chrome，抓完立即释放，平时 0 MB 内存）":
     "VPS cookie-hosted fetching (spins up headless Chrome on demand and releases it right after; 0 MB at rest)",
   "执行器在线": "Runner online",

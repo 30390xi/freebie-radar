@@ -119,6 +119,7 @@ export function AdminGate({
             <KeyRound size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
             <input
               type="password"
+              autoComplete="current-password"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={t("管理密码")}
@@ -126,7 +127,7 @@ export function AdminGate({
               className="w-full rounded-lg border border-ink-200 bg-surface py-2 pl-8 pr-2.5 text-[13px] text-ink-900 outline-none focus:border-brand"
             />
           </div>
-          {error && <p className="text-[12px] text-alert">{error}</p>}
+          {error && <p role="alert" className="text-[12px] text-alert">{error}</p>}
           <button
             type="submit"
             disabled={checking || !input.trim()}
