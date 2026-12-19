@@ -44,6 +44,11 @@ class FakeRadarApi implements RadarApi {
   Object? bootstrapThrow;
   String? taxonomyError;
   String? itemsError;
+  /// 设置后 `patchState` 一律抛这个错误；[patchFailIds] 只让指定条目失败。
+  String? patchError;
+  Set<int> patchFailIds = <int>{};
+  /// `item(id)` 的额外钩子：验证 drain 串行/重入。
+  Future<void> Function(int id)? onItemFetch;
 
   /// 每个条目的详情（`item(id)` 用）；缺省时按 [itemList] 里那条返回。
   final Map<int, RadarItem> details = {};
@@ -106,6 +111,7 @@ class FakeRadarApi implements RadarApi {
 
   @override
   Future<RadarItem> item(int id) async {
+    if (onItemFetch != null) await onItemFetch!(id);
     final detail = details[id];
     if (detail != null) return detail;
     for (final candidate in itemList) {
@@ -156,6 +162,8 @@ class FakeRadarApi implements RadarApi {
   @override
   Future<ItemState> patchState(int id, {bool? starred, bool? read, bool? hidden}) async {
     patches.add((id: id, starred: starred, read: read, hidden: hidden));
+    if (patchError != null) throw ApiFailure(patchError!);
+    if (patchFailIds.contains(id)) throw ApiFailure('HTTP 500\n/api/me/items/$id\n\n内部错误');
     if (!loggedIn) throw const ApiFailure('需要登录', status: 401, needLogin: true);
     return ItemState(id: id, starred: starred ?? false, read: read ?? false, hidden: hidden ?? false);
   }

@@ -52,15 +52,7 @@ void showLoginPrompt(BuildContext context, {required String action, required Voi
   );
 }
 
-/// 把一条原文弹出来（错误原文、复制成功都走它）。
-///
-/// 错误不加工：不加「请稍后重试」这类话术，只把服务端/系统说的原样给用户，
-/// 否则排查时看不出到底是连不上、401 还是响应不是 JSON。
 /// 可撤销操作后的提示：弹一条带「撤销」按钮的 SnackBar。
-void showUndoMessage(BuildContext context, String message, VoidCallback onUndo) {
-  showUndoMessageOn(ScaffoldMessenger.of(context), message, onUndo);
-}
-
 /// 需要「先关页面再弹提示」时用：先把 messenger 抓在手里，pop 之后再调用。
 void showUndoMessageOn(ScaffoldMessengerState messenger, String message, VoidCallback onUndo) {
   messenger.hideCurrentSnackBar();
@@ -73,6 +65,10 @@ void showUndoMessageOn(ScaffoldMessengerState messenger, String message, VoidCal
   );
 }
 
+/// 把一条原文弹出来（错误原文、复制成功都走它）。
+///
+/// 错误不加工：不加「请稍后重试」这类话术，只把服务端/系统说的原样给用户，
+/// 否则排查时看不出到底是连不上、401 还是响应不是 JSON。
 void showMessage(BuildContext context, String message) {
   showMessageOn(ScaffoldMessenger.of(context), message);
 }

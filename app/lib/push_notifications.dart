@@ -58,6 +58,9 @@ abstract class PushNotificationHost {
   /// 冷启动：通知快捷动作留下的 item id + action（取一次就清）。
   Future<PendingNotificationAction?> takePendingNotificationAction();
 
+  /// 清空原生侧待处理的快捷动作队列（换接口地址时用：旧站点的动作不能在新站点执行）。
+  Future<void> clearPendingNotificationActions();
+
   /// App 存活期间点了通知上的快捷动作（`star` / `hide`）。
   void setOnNotificationAction(void Function(int id, String action)? handler);
 }
@@ -196,17 +199,34 @@ class AndroidPushNotificationHost implements PushNotificationHost {
   @override
   Future<PendingNotificationAction?> takePendingNotificationAction() async {
     if (!_supported) return null;
+    // 原生队列里若有非法项（id<=0 / 空 action），跳过并继续取：直接返回 null 会被
+    // Dart 侧当成「队列取空」，把后面排队的合法动作永久留在队列里。
+    for (var skipped = 0; skipped < 64; skipped += 1) {
+      try {
+        final raw = await _channel.invokeMapMethod<String, dynamic>('takePendingNotificationAction');
+        if (raw == null) return null;
+        final id = (raw['id'] as num?)?.toInt();
+        final action = raw['action'] as String?;
+        if (id == null || id <= 0 || action == null || action.isEmpty) continue;
+        return PendingNotificationAction(itemId: id, action: action);
+      } on PlatformException {
+        return null;
+      } on MissingPluginException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> clearPendingNotificationActions() async {
+    if (!_supported) return;
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('takePendingNotificationAction');
-      if (raw == null) return null;
-      final id = (raw['id'] as num?)?.toInt();
-      final action = raw['action'] as String?;
-      if (id == null || id <= 0 || action == null || action.isEmpty) return null;
-      return PendingNotificationAction(itemId: id, action: action);
+      await _channel.invokeMethod<void>('clearPendingNotificationActions');
     } on PlatformException {
-      return null;
+      /* 清不掉不影响换站主流程 */
     } on MissingPluginException {
-      return null;
+      /* 测试 / 非 Android */
     }
   }
 
@@ -267,8 +287,32 @@ class NoopPushNotificationHost implements PushNotificationHost {
   @override
   Future<void> notify(PushNotification notification) async => notifications.add(notification);
 
+  /// 模拟取消通知失败（平台异常）；非 null 时 [cancel] 抛出它。
+  Object? cancelError;
+
+  /// 模拟取队列失败（平台异常）；非 null 时 [takePendingNotificationAction] 抛出它。
+  Object? takePendingActionError;
+
+  /// 记录每次 take 的调用时刻，用来断言 drain 串行而非并发。
+  final List<int> takeCalls = [];
+
   @override
-  Future<void> cancel(int id) async => cancelledIds.add(id);
+  Future<PendingNotificationAction?> takePendingNotificationAction() async {
+    takeCalls.add(takeCalls.length);
+    if (takePendingActionError != null) throw takePendingActionError!;
+    if (pendingActions.isNotEmpty) return pendingActions.removeAt(0);
+    return null;
+  }
+
+  @override
+  Future<void> clearPendingNotificationActions() async {
+    pendingActions.clear();
+  }
+  @override
+  Future<void> cancel(int id) async {
+    if (cancelError != null) throw cancelError!;
+    cancelledIds.add(id);
+  }
 
   @override
   Future<bool> isRunning() async => running;
@@ -287,13 +331,6 @@ class NoopPushNotificationHost implements PushNotificationHost {
     disabledByUser = false;
     return value;
   }
-
-  @override
-  Future<PendingNotificationAction?> takePendingNotificationAction() async {
-    if (pendingActions.isNotEmpty) return pendingActions.removeAt(0);
-    return null;
-  }
-
   void Function(int itemId)? _onOpenItem;
   void Function(bool running)? _onServiceState;
   void Function()? _onDisabledByUser;

@@ -59,14 +59,10 @@ class _FeedPageState extends State<FeedPage> {
     // 冷启动时动作事件可能早于这里订阅：先取空排队事件，等首次列表加载完再重放
     // （在空列表上改状态/删行都是 no-op，直接调会丢掉）。
     _pendingPushActions.addAll(_state.takeQueuedPushItemActions());
-    _controller.load().then((_) {
-      if (!mounted) return;
-      _initialLoadDone = true;
-      for (final event in _pendingPushActions) {
-        _onPushItemStateChanged(event);
-      }
-      _pendingPushActions.clear();
-    });
+    // 首次 load 被切频道/刷新取代或失败时不重放：只由最终胜出并成功的那次加载触发；
+    // 未成功前 _onPushItemStateChanged 继续排队，下次成功时统一重放。
+    _controller.addListener(_onControllerChanged);
+    _controller.load();
     _state.rememberPreset(_controller.query.preset);
     // 首帧就把上次停留的频道滚进视口：横向滚走的频道条会让用户以为没选中。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -90,6 +86,7 @@ class _FeedPageState extends State<FeedPage> {
   @override
   void dispose() {
     _state.removeListener(_onAppStateChanged);
+    _controller.removeListener(_onControllerChanged);
     _pushStateSub?.cancel();
     _debounce?.cancel();
     _scrollController.dispose();
@@ -116,14 +113,36 @@ class _FeedPageState extends State<FeedPage> {
     _controller.refresh();
   }
 
+  /// 列表加载成功（loading=false 且无错误）才标记首次加载完成并重放排队动作；
+  /// 失败或被取代时继续排队，等下一次成功加载。
+  void _onControllerChanged() {
+    if (_initialLoadDone) return;
+    if (_controller.loading || _controller.error != null) return;
+    _initialLoadDone = true;
+    _flushPendingPushActions();
+  }
+
+  void _flushPendingPushActions() {
+    if (_pendingPushActions.isEmpty) return;
+    final pending = List<PushItemStateChanged>.of(_pendingPushActions);
+    _pendingPushActions.clear();
+    for (final event in pending) {
+      _applyPushStateChange(event);
+    }
+  }
+
   /// 通知快捷动作成功后同步当前列表：收藏改状态，关闭直接移除（服务端已按 hidden 过滤）。
   void _onPushItemStateChanged(PushItemStateChanged event) {
     if (!mounted) return;
     if (!_initialLoadDone) {
-      // 首次列表还没回来：落在空列表上等于丢掉，排队等加载完重放
+      // 首次列表还没回来（或被取代/失败）：落在空列表上等于丢掉，排队等加载完重放
       _pendingPushActions.add(event);
       return;
     }
+    _applyPushStateChange(event);
+  }
+
+  void _applyPushStateChange(PushItemStateChanged event) {
     if (event.action == 'hide') {
       _controller.removeItem(event.itemId);
     } else if (event.action == 'star') {
@@ -237,12 +256,18 @@ class _FeedPageState extends State<FeedPage> {
   Future<void> _openItem(RadarItem item) async {
     // 撤销关闭时要插回原位置，先把下标记下来（关掉后列表就找不到它了）。
     final index = _controller.items.indexWhere((it) => it.id == item.id);
+    // 记录进详情页时的 preset：5s 内切频道再撤销不能插进切换后的频道，
+    // 「已关闭」视图里再关闭撤销也不能把条目以 active 插回已关闭列表。
+    final presetAtOpen = _controller.query.preset;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ItemDetailPage(
           item: item,
           onChanged: (updated, {removed = false, restored = false}) {
             if (restored) {
+              // 跨频道/「已关闭」视图里撤销都不插回：条目状态与当前列表口径不一致。
+              if (_controller.query.preset != presetAtOpen) return;
+              if (presetAtOpen == FixedView.hidden.key) return;
               _controller.restoreItem(updated, index: index < 0 ? null : index);
             } else if (removed) {
               _controller.removeItem(updated.id);

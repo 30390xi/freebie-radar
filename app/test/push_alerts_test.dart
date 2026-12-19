@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:radar/api.dart';
@@ -332,7 +333,13 @@ void main() {
 
   test('通知快捷动作「收藏 / 关闭」：调接口处理并清掉通知，不打开详情', () async {
     final api = FakeRadarApi(items: [fakeItem(id: 42), fakeItem(id: 43)])..loggedIn = true;
-    final host = NoopPushNotificationHost();
+    // 动作在 start() 之前就排在原生队列里：drain 早于 pushItemStateChanges 订阅，
+    // 事件必须进 _queuedPushItemActions 等 UI 订阅后取空，不能丢。
+    final host = NoopPushNotificationHost()
+      ..pendingActions.addAll(const [
+        PendingNotificationAction(itemId: 42, action: 'star'),
+        PendingNotificationAction(itemId: 43, action: 'hide'),
+      ]);
     final state = AppState(
       prefs: LocalPrefs(MemoryKeyValueStore()),
       baseUrl: 'http://radar.test',
@@ -343,27 +350,23 @@ void main() {
     final opened = <int>[];
     state.pushOpenItems.listen(opened.add);
     await state.start();
-    final changes = <PushItemStateChanged>[];
-    state.pushItemStateChanges.listen(changes.add);
-    await state.start();
-
-    host.triggerNotificationAction(42, 'star');
-    await waitUntil(() => host.cancelledIds.length == 1);
-    host.triggerNotificationAction(43, 'hide');
     await waitUntil(() => host.cancelledIds.length == 2);
 
+    final changes = <PushItemStateChanged>[];
+    state.pushItemStateChanges.listen(changes.add);
+    final queued = state.takeQueuedPushItemActions();
+    expect(
+      queued.map((c) => (c.itemId, c.action)).toList(),
+      [(42, 'star'), (43, 'hide')],
+      reason: '订阅前完成的动作要排队等 UI 取空',
+    );
     expect(api.patches, [
       (id: 42, starred: true, read: null, hidden: null),
       (id: 43, starred: null, read: null, hidden: true),
     ]);
     expect(host.cancelledIds, [42, 43]);
     expect(opened, isEmpty);
-    await waitUntil(() => changes.length == 2);
-    expect(
-      changes.map((c) => (c.itemId, c.action)).toList(),
-      [(42, 'star'), (43, 'hide')],
-      reason: '动作成功后要发状态变更事件，前台 UI 才能刷新',
-    );
+    expect(changes, isEmpty, reason: '订阅后已无事件，不应重复回放');
   });
 
   test('通知快捷动作在未登录或条目不存在时静默降级：不写接口也不清通知', () async {
@@ -447,5 +450,239 @@ void main() {
     expect(api.patches, [(id: 11, starred: true, read: null, hidden: null)]);
     expect(host.cancelledIds, [11]);
     expect(host.pendingActions, isEmpty);
+  });
+
+  test('冷启动 drain 按顺序串行执行：单条失败不阻断后续，且不并发写接口', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11), fakeItem(id: 12), fakeItem(id: 13)])
+      ..loggedIn = true
+      ..patchFailIds = {12};
+    final host = NoopPushNotificationHost()
+      ..pendingActions.addAll(const [
+        PendingNotificationAction(itemId: 11, action: 'star'),
+        PendingNotificationAction(itemId: 12, action: 'star'),
+        PendingNotificationAction(itemId: 13, action: 'hide'),
+      ]);
+    var inFlight = 0;
+    var maxInFlight = 0;
+    final order = <int>[];
+    api.onItemFetch = (id) async {
+      order.add(id);
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      inFlight -= 1;
+    };
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    await state.start();
+    await waitUntil(() => api.patches.length == 3);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(order, [11, 12, 13], reason: '按入队顺序逐条取条目');
+    expect(maxInFlight, 1, reason: 'drain 必须串行 await，不能并发跑多条');
+    expect(api.patches.map((p) => p.id).toList(), [11, 12, 13]);
+    // 12 的 PATCH 失败：通知保留（不清），后续 13 仍执行并清掉自己的通知。
+    expect(host.cancelledIds, [11, 13]);
+    expect(host.pendingActions, isEmpty);
+  });
+
+  test('drain 重入：并发调用第二次直接返回，不会重复取队列', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..loggedIn = true;
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(PendingNotificationAction(itemId: 11, action: 'star'));
+    final gate = Completer<void>();
+    api.onItemFetch = (_) async {
+      await gate.future;
+    };
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    final first = state.start();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // start() 里的 drain 还卡在 11 的 item() 上，此时再来一次 reload 触发 drain。
+    final second = state.reload();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    gate.complete();
+    await first;
+    await second;
+    await waitUntil(() => host.cancelledIds.length == 1);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    expect(api.patches, [(id: 11, starred: true, read: null, hidden: null)]);
+    expect(host.cancelledIds, [11]);
+  });
+
+  test('drain 不阻塞启动：队列动作走网络时 start() 立即返回', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11), fakeItem(id: 12)])..loggedIn = true;
+    final host = NoopPushNotificationHost()
+      ..pendingActions.addAll(const [
+        PendingNotificationAction(itemId: 11, action: 'star'),
+        PendingNotificationAction(itemId: 12, action: 'hide'),
+      ]);
+    api.onItemFetch = (_) => Future<void>.delayed(const Duration(milliseconds: 50));
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    await state.start();
+    expect(api.patches, isEmpty, reason: 'start() 不能被队列动作的网络耗时卡住');
+    expect(host.cancelledIds, isEmpty, reason: 'drain 还没跑完');
+
+    await waitUntil(() => host.cancelledIds.length == 2);
+    expect(api.patches, [
+      (id: 11, starred: true, read: null, hidden: null),
+      (id: 12, starred: null, read: null, hidden: true),
+    ]);
+  });
+
+  test('drain 不阻塞登录：login() 返回时队列动作还在跑', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..loggedIn = false;
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(const PendingNotificationAction(itemId: 11, action: 'star'));
+    api.onItemFetch = (_) => Future<void>.delayed(const Duration(milliseconds: 50));
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore(),
+      pushHost: host,
+    );
+
+    await state.start();
+    expect(host.pendingActions, hasLength(1), reason: '未登录时不能抽干队列');
+
+    await state.login('lan', 'secret');
+    expect(state.isLoggedIn, isTrue);
+    expect(api.patches, isEmpty, reason: 'login() 不能被队列动作卡住');
+    expect(host.cancelledIds, isEmpty, reason: 'drain 还没跑完');
+
+    await waitUntil(() => host.cancelledIds.length == 1);
+    expect(api.patches, [(id: 11, starred: true, read: null, hidden: null)]);
+  });
+
+  test('取队列抛异常时结束本轮 drain，不抛未捕获异常', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..loggedIn = true;
+    final host = NoopPushNotificationHost()..takePendingActionError = StateError('boom');
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+
+    await state.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.patches, isEmpty);
+    expect(host.cancelledIds, isEmpty);
+  });
+
+  test('换 baseUrl 清空原生快捷动作队列，旧站点动作不在新站点执行', () async {
+    final store = MemoryKeyValueStore();
+    final apis = <String, FakeRadarApi>{};
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(const PendingNotificationAction(itemId: 11, action: 'star'));
+    final state = AppState(
+      prefs: LocalPrefs(store),
+      baseUrl: 'http://a.test',
+      apiFactory: (baseUrl, _) => apis.putIfAbsent(baseUrl, FakeRadarApi.new),
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+    await state.start();
+
+    await state.changeBaseUrl('http://b.test');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(host.pendingActions, isEmpty, reason: '换站必须清掉旧站点排队的动作');
+    expect(apis['http://b.test']!.patches, isEmpty, reason: '旧站点动作不能在新站点执行');
+  });
+
+
+  test('快捷动作 PATCH 失败时保留通知，不发状态变更事件', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..loggedIn = true;
+    final host = NoopPushNotificationHost();
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+    await state.start();
+    final changes = <PushItemStateChanged>[];
+    state.pushItemStateChanges.listen(changes.add);
+
+    api.patchError = 'HTTP 500\n/api/me/items/11\n\nboom';
+    host.triggerNotificationAction(11, 'star');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(host.cancelledIds, isEmpty, reason: 'PATCH 失败不能清通知，用户还能重试');
+    expect(changes, isEmpty, reason: '失败不能通知前台改状态');
+  });
+
+  test('_cancelPush 吞掉 cancel 异常：已读主流程不受影响', () async {
+    final api = FakeRadarApi(items: [fakeItem(id: 11)])..loggedIn = true;
+    final host = NoopPushNotificationHost()..cancelError = Exception('PlatformException');
+    final state = AppState(
+      prefs: LocalPrefs(MemoryKeyValueStore()),
+      baseUrl: 'http://radar.test',
+      apiFactory: (_, _) => api,
+      sessionFactory: (_) => MemorySessionCookieStore('session-1'),
+      pushHost: host,
+    );
+    await state.start();
+
+    final result = await state.setRead(fakeItem(id: 11), true);
+    expect(result, isNotNull, reason: '通知取消失败不能让已读抛错');
+    expect(host.cancelledIds, isEmpty);
+  });
+
+  test('非法 payload 跳过继续取后续合法动作（AndroidPushNotificationHost 的平台通道）', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel(AndroidPushNotificationHost.channelName);
+    final responses = <Object?>[
+      {'id': 0, 'action': 'star'},
+      {'id': -1, 'action': 'hide'},
+      {'id': 7, 'action': ''},
+      {'id': 7, 'action': 'star'},
+      null,
+    ];
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        calls.add(call);
+        if (call.method != 'takePendingNotificationAction') return null;
+        return responses.removeAt(0);
+      },
+    );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
+    );
+    final host = AndroidPushNotificationHost(channel: channel, supported: true);
+
+    final pending = await host.takePendingNotificationAction();
+    expect(pending, isNotNull);
+    expect((pending!.itemId, pending.action), (7, 'star'));
+    expect(calls.length, 4, reason: '3 个非法项被跳过，第 4 次取到合法项');
+
+    expect(await host.takePendingNotificationAction(), isNull, reason: '队列取空后返回 null');
+    expect(calls.length, 5);
   });
 }

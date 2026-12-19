@@ -98,10 +98,14 @@ class MainActivity : FlutterActivity() {
                 // 冷启动时通知点击发生在 Flutter 建好之前：按点击顺序排队，Dart 启动后循环取空
                 "takePendingItemId" -> result.success(pendingItems.take())
                 "takePendingNotificationAction" -> {
-                    val pending = PushActionReceiver.pendingActions.take()
+                    val pending = PushActionReceiver.pendingActions(this@MainActivity).take()
                     result.success(
                         pending?.let { mapOf("id" to it.itemId, "action" to it.action) },
                     )
+                }
+                "clearPendingNotificationActions" -> {
+                    PushActionReceiver.pendingActions(this@MainActivity).clear()
+                    result.success(null)
                 }
                 // 常驻通知上点过「关闭提醒」：App 不在前台时收不到回调，这里兜底
                 "takeDisabledByUser" -> {
@@ -119,11 +123,11 @@ class MainActivity : FlutterActivity() {
                     "share" -> {
                         val title = call.argument<String>("title")?.trim().orEmpty()
                         val url = call.argument<String>("url")?.trim().orEmpty()
-                        if (url.isEmpty()) {
+                        val payload = sharePayload(title, url)
+                        if (payload == null) {
                             result.success(false)
                         } else {
-                            val text = if (title.isEmpty()) url else "$title\n$url"
-                            result.success(shareText(text, title))
+                            result.success(shareText(payload.text, payload.title))
                         }
                     }
                     else -> result.notImplemented()
@@ -187,11 +191,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun shareText(text: String, title: String): Boolean {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
-            if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
-        }
+        val send = shareIntent(text, title)
         return try {
             startActivity(Intent.createChooser(send, "分享"))
             true
@@ -200,10 +200,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** 分享用的 ACTION_SEND Intent（抽成独立函数便于单测断言）。 */
+    internal fun shareIntent(text: String, title: String): Intent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
+        }
+
     companion object {
         private const val AUTH_CHANNEL = "top.zichuanlan.radar/auth_links"
         private const val PUSH_CHANNEL = "top.zichuanlan.radar/push"
         private const val SHARE_CHANNEL = "top.zichuanlan.radar/share"
         private const val REQUEST_NOTIFICATIONS = 4101
+
     }
 }

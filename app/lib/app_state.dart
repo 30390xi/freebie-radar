@@ -218,12 +218,29 @@ class AppState extends ChangeNotifier {
 
   /// 把原生侧冷启动留下的通知快捷动作按顺序执行。未登录时不抽干队列：
   /// bootstrap 失败/会话过期时抽干会永久丢掉动作，等 reload / 登录成功后再 drain。
+  ///
+  /// 顺序 await：多条动作按入队顺序执行，且不并发写接口；单条失败在
+  /// [_runNotificationAction] 内部吞掉，不阻断后续。
+  bool _drainingNotificationActions = false;
+
   Future<void> _drainPendingNotificationActions() async {
     if (!isLoggedIn) return;
-    while (true) {
-      final pending = await _pushHost.takePendingNotificationAction();
-      if (pending == null) break;
-      unawaited(_runNotificationAction(pending.itemId, pending.action));
+    if (_drainingNotificationActions) return;
+    _drainingNotificationActions = true;
+    try {
+      while (true) {
+        final PendingNotificationAction? pending;
+        try {
+          pending = await _pushHost.takePendingNotificationAction();
+        } on Object {
+          // 取队列失败（平台异常）：结束本轮 drain，剩余动作留给下次触发
+          break;
+        }
+        if (pending == null) break;
+        await _runNotificationAction(pending.itemId, pending.action);
+      }
+    } finally {
+      _drainingNotificationActions = false;
     }
   }
 
@@ -241,7 +258,8 @@ class AppState extends ChangeNotifier {
       if (pending == null) break;
       _openPushItem(pending);
     }
-    await _drainPendingNotificationActions();
+    // 不等 drain：队列里的动作要走网络（每条两次 15s 超时），不能卡住启动首屏
+    unawaited(_drainPendingNotificationActions());
     if (await _pushHost.takeDisabledByUser()) {
       _pushAlertsEnabled = false;
       await prefs.writePushAlertsEnabled(false);
@@ -292,7 +310,7 @@ class AppState extends ChangeNotifier {
     await _syncTaxonomy(force: true);
     _loading = false;
     notifyListeners();
-    await _drainPendingNotificationActions();
+    unawaited(_drainPendingNotificationActions());
   }
 
   /// 登录成功后刷新身份（`isAdmin`、游客隐藏分类都在 bootstrap 里）。
@@ -308,7 +326,8 @@ class AppState extends ChangeNotifier {
     await _syncTaxonomy(force: false);
     notifyListeners();
     await _syncPushAlerts();
-    await _drainPendingNotificationActions();
+    // 登录页 _submitting 等的是 login() 返回，不能被队列动作的网络耗时卡住
+    unawaited(_drainPendingNotificationActions());
   }
 
   /// 发起第三方登录：生成 PKCE 凭据、把 verifier 落盘，返回要交给系统浏览器的地址。
@@ -371,10 +390,15 @@ class AppState extends ChangeNotifier {
   }
 
   /// 换接口地址：持久化 + 换一套 API/会话/游客偏好。旧站点的状态一律不沿用。
+  ///
+  /// 旧站点排队的通知快捷动作按条目 id 在新站点毫无意义，换站前清空原生队列，
+  /// 避免 reload() 里的 drain 把它们执行到新站点上。
   Future<void> changeBaseUrl(String raw) async {
     final next = AppConfig.normalize(raw);
     if (next.isEmpty || next == _baseUrl) return;
     await _stopPushAlerts();
+    await _pushHost.clearPendingNotificationActions();
+    _queuedPushItemActions.clear();
     _baseUrl = next;
     await prefs.writeBaseUrl(next);
     _rebuildApi();

@@ -138,18 +138,19 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
         showLoginPrompt(context, action: '关闭条目', onLogin: _openLogin);
         return;
       }
-      // 先把 messenger 抓在手里：pop 之后这个 context 已经不在树上了。
+      // 先把 messenger 与回调抓在手里：pop 之后这个 State 已卸载，widget 不再可靠。
       final messenger = ScaffoldMessenger.of(context);
+      final onChanged = widget.onChanged;
       final result = await state.setHidden(_item, true);
       if (!mounted) return;
       setState(() => _item = _item.copyWith(status: (result?.hidden ?? true) ? 'ignored' : 'active'));
-      widget.onChanged(_item, removed: true);
+      onChanged(_item, removed: true);
       Navigator.of(context).pop();
       final item = _item.copyWith(status: 'active');
       showUndoMessageOn(messenger, '已关闭这条', () async {
         try {
           await state.setHidden(item, false);
-          widget.onChanged(item, restored: true);
+          onChanged(item, restored: true);
         } on ApiFailure catch (error) {
           showMessageOn(messenger, error.message);
         }
@@ -622,12 +623,17 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
             children: [
               Icon(icon, size: 22, color: color),
               const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: AppType.micro.copyWith(color: color),
+              // 4 字标签（取消收藏/标记已读）在 360 宽 + 1.5× 字号下 56 宽排不下，
+              // 走 scaleDown 缩字号而不是 ellipsis 截断。
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.micro.copyWith(color: color),
+                ),
               ),
             ],
           ),

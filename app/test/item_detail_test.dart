@@ -361,10 +361,12 @@ void main() {
       expect(starLabel.maxLines, 1);
       expect(starLabel.overflow, TextOverflow.ellipsis);
 
-      // 「打开原文」大字号下不能被硬裁：走 FittedBox 缩放 + ellipsis 兜底。
+      // 「打开原文」大字号下不能被硬裁：走 FittedBox 缩放 + ellipsis 兜底；
+      // 断言按钮高度不超过 48（原 getSize(openLabel).width > 0 在 FittedBox 内恒真）。
       final openLabel = find.text('打开原文');
       expect(tester.widget<Text>(openLabel).overflow, TextOverflow.ellipsis);
-      expect(tester.getSize(openLabel).width, greaterThan(0));
+      final openButton = find.widgetWithText(FilledButton, '打开原文');
+      expect(tester.getSize(openButton).height, lessThanOrEqualTo(48.001), reason: '「打开原文」按钮不能超过 48 高');
     });
   }
 }

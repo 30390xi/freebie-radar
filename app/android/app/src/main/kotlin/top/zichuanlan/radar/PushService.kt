@@ -12,6 +12,21 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 
+/** activeNotifications 的纯快照（只留 id 与 group），方便 JVM 单测。 */
+data class ActiveNotification(val id: Int, val group: String?)
+
+/**
+ * 取消某条条目通知后，组里是否还有别的条目通知（有就不收汇总条）。
+ * 常驻通知(4201)与汇总条(4202)不算条目通知。
+ */
+fun hasOtherItemNotifications(active: List<ActiveNotification>, cancelledId: Int): Boolean =
+    active.any { item ->
+        item.id != PushService.GROUP_SUMMARY_ID &&
+            item.id != PushService.SERVICE_NOTIFICATION_ID &&
+            item.id != cancelledId &&
+            item.group == PushService.GROUP_ITEMS
+    }
+
 /**
  * 「新条目提醒」的前台服务。
  *
@@ -97,12 +112,13 @@ class PushService : Service() {
         const val SERVICE_NOTIFICATION_ID = 4201
         const val GROUP_ITEMS = "radar_items"
         const val GROUP_SUMMARY_ID = 4202
+        /** 条目通知 id 的偏移：历史条目 id=4201/4202 曾撞掉常驻通知与汇总条。 */
+        const val ITEM_NOTIFICATION_OFFSET = 100_000
         const val ACTION_DISABLE = "top.zichuanlan.radar.push.DISABLE"
         const val EXTRA_ITEM_ID = "radar_item_id"
         const val ACTION_ITEM_STAR = "top.zichuanlan.radar.push.ITEM_STAR"
         const val ACTION_ITEM_HIDE = "top.zichuanlan.radar.push.ITEM_HIDE"
         const val EXTRA_ACTION = "radar_item_action"
-
         /** 进程内状态：Flutter 侧 isRunning / UI 用得到，不落盘。 */
         @Volatile
         var running: Boolean = false
@@ -150,6 +166,9 @@ class PushService : Service() {
             }
         }
 
+        /** 条目通知 id = 偏移 + itemId：不和常驻通知(4201)/汇总条(4202)共用命名空间。 */
+        fun itemNotificationId(itemId: Int): Int = ITEM_NOTIFICATION_OFFSET + itemId
+
         /** 发一条新条目通知；点它带 item id 回到 MainActivity。 */
         fun postItemNotification(context: Context, itemId: Int, title: String, body: String) {
             ensureChannels(context)
@@ -160,7 +179,7 @@ class PushService : Service() {
             }
             val pending = PendingIntent.getActivity(
                 context,
-                itemId,
+                itemNotificationId(itemId),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -191,9 +210,21 @@ class PushService : Service() {
                 @Suppress("DEPRECATION")
                 builder.setPriority(Notification.PRIORITY_DEFAULT)
             }
-            manager.notify(itemId, builder.build())
+            manager.notify(itemNotificationId(itemId), builder.build())
             postGroupSummary(context)
         }
+
+        /** 快捷动作的 requestCode：条目通知 id 再乘 2 + 动作位，star/hide 互不覆盖。 */
+        fun itemActionRequestCode(itemId: Int, actionName: String): Int =
+            itemNotificationId(itemId) * 2 + if (actionName == PushActionReceiver.ACTION_HIDE) 1 else 0
+
+        /** 快捷动作 Intent：组件 PushActionReceiver + 动作 + itemId/action 两个 extra。 */
+        fun itemActionIntent(context: Context, itemId: Int, intentAction: String, actionName: String): Intent =
+            Intent(context, PushActionReceiver::class.java).apply {
+                action = intentAction
+                putExtra(EXTRA_ITEM_ID, itemId)
+                putExtra(EXTRA_ACTION, actionName)
+            }
 
         private fun itemActionPendingIntent(
             context: Context,
@@ -201,19 +232,13 @@ class PushService : Service() {
             intentAction: String,
             actionName: String,
         ): PendingIntent {
-            val intent = Intent(context, PushActionReceiver::class.java).apply {
-                action = intentAction
-                putExtra(EXTRA_ITEM_ID, itemId)
-                putExtra(EXTRA_ACTION, actionName)
-            }
             return PendingIntent.getBroadcast(
                 context,
-                itemId,
-                intent,
+                itemActionRequestCode(itemId, actionName),
+                itemActionIntent(context, itemId, intentAction, actionName),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
-
         /** 汇总条：同组条目通知收在一起；每次发新条目都刷一次。 */
         fun postGroupSummary(context: Context) {
             ensureChannels(context)
@@ -243,20 +268,20 @@ class PushService : Service() {
             manager.notify(GROUP_SUMMARY_ID, builder.build())
         }
 
-        /** 条目已读后收掉它的通知。 */
+        /** 条目已读后收掉它的通知（按偏移后的通知 id）。 */
         fun cancelItem(context: Context, id: Int) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            manager.cancel(id)
+            val notificationId = itemNotificationId(id)
+            manager.cancel(notificationId)
             // 组里没有其它条目了，汇总条也一起收掉，否则会留一条点开没有内容的空汇总。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val hasOthers = manager.activeNotifications.any { active ->
-                    active.id != GROUP_SUMMARY_ID &&
-                        active.id != id &&
-                        active.notification.group == GROUP_ITEMS
+                val active = manager.activeNotifications.map {
+                    ActiveNotification(it.id, it.notification.group)
                 }
-                if (!hasOthers) manager.cancel(GROUP_SUMMARY_ID)
+                if (!hasOtherItemNotifications(active, notificationId)) manager.cancel(GROUP_SUMMARY_ID)
             }
         }
+
 
         private fun serviceNotification(context: Context): Notification {
             val open = PendingIntent.getActivity(

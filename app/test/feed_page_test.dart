@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:radar/api.dart';
@@ -235,5 +236,109 @@ void main() {
 
     expect(find.byType(ItemTile), findsOneWidget, reason: '动作早于订阅也要排队等列表加载后重放');
     expect(find.text('第二条'), findsNothing);
+  });
+  testWidgets('首次加载失败：排队动作不重放，重试成功后再重放', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条')])
+      ..loggedIn = true
+      ..itemsError = 'HTTP 500\n/api/items\n\nboom';
+    final host = NoopPushNotificationHost()
+      ..pendingActions.add(const PendingNotificationAction(itemId: 1, action: 'star'));
+    await pumpApp(tester, api, pushHost: host);
+
+    expect(find.text('加载失败'), findsOneWidget);
+    expect(find.byType(ItemTile), findsNothing, reason: '失败时不能把动作重放到空列表上');
+
+    api.itemsError = null;
+    await tester.tap(find.widgetWithText(FilledButton, '重试'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ItemTile), findsOneWidget);
+    final tile = tester.widget<ItemTile>(find.byType(ItemTile));
+    expect(tile.item.starred, isTrue, reason: '重试成功后要重放排队的收藏动作');
+  });
+
+  testWidgets('首次加载被切频道取代：旧响应不重放，动作落在最终胜出的列表上', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条')])..loggedIn = true;
+    final gate1 = Completer<void>();
+    final gate2 = Completer<void>();
+    api.itemGates.addAll([gate1, gate2]);
+    final host = NoopPushNotificationHost();
+    await pumpApp(tester, api, pushHost: host);
+    // 首次加载还挂着：此时来的动作要排队。
+    host.triggerNotificationAction(1, 'star');
+    await tester.pump();
+
+    // 切频道：旧请求被取代，第二次加载胜出。
+    await tester.tap(find.text('重要新闻'));
+    await tester.pump();
+    gate2.complete();
+    await tester.pumpAndSettle();
+
+    final tile = tester.widget<ItemTile>(find.byType(ItemTile));
+    expect(tile.item.starred, isTrue, reason: '动作要重放到胜出的列表');
+
+    // 旧响应迟到也不能把列表改回去。
+    gate1.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemTile), findsOneWidget);
+  });
+
+  testWidgets('切频道后撤销关闭：不把条目插进切换后的频道', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条')])..loggedIn = true;
+    await pumpApp(tester, api);
+
+    await tester.tap(find.text('第一条'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemTile), findsNothing);
+    expect(find.text('已关闭这条'), findsOneWidget);
+
+    // 5s 内切频道再点撤销：不能插进切换后的频道（该频道返回空列表）。
+    api.itemList = const [];
+    await tester.tap(find.text('重要新闻'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemTile), findsNothing);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(api.patches.map((p) => p.hidden).toList(), [true, false]);
+    expect(find.byType(ItemTile), findsNothing, reason: '撤销只恢复状态，不插进切换后的频道');
+  });
+
+  testWidgets('「已关闭」视图里再关闭并撤销：不把 active 条目插回已关闭列表', (tester) async {
+    final store = MemoryKeyValueStore();
+    await LocalPrefs(store).writeLastPreset('hidden');
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条')])..loggedIn = true;
+    await pumpApp(tester, api, store: store);
+
+    expect(find.byType(ItemTile), findsOneWidget);
+    await tester.tap(find.text('第一条'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemTile), findsNothing);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(api.patches.map((p) => p.hidden).toList(), [true, false]);
+    expect(find.byType(ItemTile), findsNothing, reason: '已关闭视图里撤销不能把 active 条目插回来');
+  });
+
+  testWidgets('撤销关闭失败：提示服务端原文，不插回列表', (tester) async {
+    final api = FakeRadarApi(items: [fakeItem(id: 1, title: '第一条')])..loggedIn = true;
+    await pumpApp(tester, api);
+
+    await tester.tap(find.text('第一条'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    api.patchError = 'HTTP 500\n/api/me/items/1\n\n撤销失败';
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('撤销失败'), findsOneWidget);
+    expect(find.byType(ItemTile), findsNothing);
   });
 }
