@@ -4,6 +4,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../design/tokens.dart';
 import '../feedback.dart';
+import '../update_check.dart';
 import '../widgets/error_view.dart';
 import 'login_page.dart';
 import 'push_settings_page.dart';
@@ -32,6 +33,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _busy = false;
+  bool _checking = false;
 
   Future<void> _login() async {
     final ok = await Navigator.of(context).push<bool>(
@@ -79,6 +81,79 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+
+  Future<void> _checkUpdate() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    try {
+      final release = await fetchLatestRelease();
+      if (!mounted) return;
+      if (isNewer(release.tagName, ProfilePage.version)) {
+        _showUpdateDialog(release);
+      } else {
+        showMessage(context, '已是最新版本 ${release.tagName}');
+      }
+    } on Object {
+      if (!mounted) return;
+      _showCheckFailed();
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _showUpdateDialog(LatestRelease release) async {
+    final colors = AppColors.of(context);
+    final body = release.body.length > 600
+        ? release.body.substring(0, 600)
+        : release.body;
+    final goDownload = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: colors.surface,
+        title: Text(
+          '发现新版本 ${release.tagName}',
+          style: AppType.rowLabel.copyWith(color: colors.ink950),
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            body.isEmpty ? '（无更新说明）' : body,
+            style: AppType.body.copyWith(color: colors.ink600),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('前往下载'),
+          ),
+        ],
+      ),
+    );
+    if (goDownload == true) {
+      final ok = await openExternalUrl(release.htmlUrl);
+      if (!ok && mounted) {
+        showMessage(context, '没有应用能打开这个链接：\n${release.htmlUrl}');
+      }
+    }
+  }
+
+  Future<void> _showCheckFailed() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('检查更新失败，可前往 GitHub Releases 查看'),
+        action: SnackBarAction(
+          label: '前往 Releases',
+          onPressed: () => openExternalUrl(releasesPageUrl),
+        ),
+        duration: const Duration(seconds: 8),
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -136,6 +211,19 @@ class _ProfilePageState extends State<ProfilePage> {
                   ProfilePage.version,
                   style: AppType.micro.copyWith(color: colors.ink400, fontFeatures: AppType.tabular),
                 ),
+              ),
+
+              _row(
+                colors,
+                icon: Icons.system_update,
+                title: '检查更新',
+                subtitle: '查看 GitHub 是否有新版本',
+                onTap: _checking ? null : _checkUpdate,
+                trailing: _checking
+                    ? CircularProgressIndicator(
+                        strokeWidth: 2, color: colors.ink400,
+                      )
+                    : null,
               ),
               _row(colors, icon: Icons.code, title: '项目主页', onTap: _openHomepage),
               _row(
