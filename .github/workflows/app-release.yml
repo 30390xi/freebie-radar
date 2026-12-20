@@ -122,14 +122,14 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
           VERSION_CODE: ${{ steps.ver.outputs.code }}
-        run: flutter build apk --release --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
+        run: flutter build apk --release --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME
 
       - name: 构建按 ABI 拆分的 release APK
         working-directory: app
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
           VERSION_CODE: ${{ steps.ver.outputs.code }}
-        run: flutter build apk --release --split-per-abi --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
+        run: flutter build apk --release --split-per-abi --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME
 
       - name: 收集产物
         env:

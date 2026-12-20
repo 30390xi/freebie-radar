@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../design/tokens.dart';
 import '../feedback.dart';
 import '../models.dart';
+import 'login_page.dart';
 
 /// 个人设置里的「新条目提醒」。
 ///
@@ -443,6 +444,15 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     );
   }
 
+  /// 登录入口：登录态由 AppState 广播，成功后本页自己重取设置，不用退页重进。
+  Future<void> _login() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+    );
+    if (!mounted) return;
+    if (ok == true) unawaited(_load());
+  }
+
   Widget _loginHint(AppColors colors) {
     return _panel(
       colors,
@@ -458,12 +468,14 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
                 Text('先登录再配置推送', style: AppType.bodyStrong.copyWith(color: colors.ink950)),
                 const SizedBox(height: 2),
                 Text(
-                  '形态、分类和最低分会存到账号上，换设备也在。',
+                  '登录后可为本机选择要接收的推送内容，形态、分类和最低分存到账号上。',
                   style: AppType.meta.copyWith(color: colors.ink500),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: AppSpace.md),
+          FilledButton(onPressed: _busy ? null : _login, child: const Text('登录')),
         ],
       ),
     );

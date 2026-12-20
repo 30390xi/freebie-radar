@@ -22,8 +22,8 @@ enum ProfileAction { starred, hidden }
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
 
-  /// 与 `pubspec.yaml` 的 `version` 保持一致；不读文件（读它要引 package_info_plus）。
-  static const version = '1.0.0';
+  /// 构建时由 `--dart-define=APP_VERSION` 注入（见 app-release.yml）；没注入时退回 1.0.0。
+  static const version = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
   static const homepage = 'https://github.com/ZiChuanLan/freebie-radar';
 
   @override
@@ -102,13 +102,13 @@ class _ProfilePageState extends State<ProfilePage> {
                 _row(colors, icon: Icons.visibility_off_outlined, title: '已关闭', onTap: () => Navigator.of(context).pop(ProfileAction.hidden)),
               ],
             ),
-            const SizedBox(height: AppSpace.xl),
-            _group(
-              colors,
-              '提醒',
-              [_reminderRow(colors, state)],
-            ),
           ],
+          const SizedBox(height: AppSpace.xl),
+          _group(
+            colors,
+            '提醒',
+            [_reminderRow(colors, state)],
+          ),
           const SizedBox(height: AppSpace.xl),
           _group(
             colors,
@@ -240,9 +240,11 @@ class _ProfilePageState extends State<ProfilePage> {
       colors,
       icon: Icons.notifications_none,
       title: '新条目提醒',
-      subtitle: on
-          ? '已开启：保持一条后台连接，有新条目时发系统通知'
-          : '未开启。系统通知被拒绝时开关会自动回到关闭，请到系统设置里允许通知',
+      subtitle: !state.isLoggedIn
+          ? '选择本机接收哪些推送内容（需登录）'
+          : on
+              ? '已开启：保持一条后台连接，有新条目时发系统通知'
+              : '未开启。系统通知被拒绝时开关会自动回到关闭，请到系统设置里允许通知',
       onTap: _openPushSettings,
       trailing: Switch(
         value: on,
