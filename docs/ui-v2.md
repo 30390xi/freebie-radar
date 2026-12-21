@@ -55,7 +55,7 @@ X 本身打不开（`syndication.twitter.com` 429、nitter 实例全挂：451/40
 
 ### 踩的坑：静态资源缓存
 
-`serveStatic` 的 `root`/`path` 相对 `process.cwd()`，之前传绝对路径靠运气工作；且未设 `Cache-Control`，发版后浏览器可能拿旧 `index.html` 去请求已删除的旧 JS → 白屏。现在 `/assets/*` 走 `immutable` 长缓存，`index.html` 走 `no-store`。
+`serveStatic` 的 `root`/`path` 相对 `process.cwd()`，之前传绝对路径靠运气工作；且未设 `Cache-Control`，发版后浏览器可能拿旧 `index.html` 去请求已删除的旧 JS → 白屏。现在 `/assets/*` 走 `immutable` 长缓存，`index.html` 走 `no-cache, must-revalidate`（发版后每次重新校验且保留浏览器 BFCache）。
 
 ---
 

@@ -4357,4 +4357,7 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
 
   // App 长连接：只有传入了 WebSocket 适配器才挂载（index.ts 传，纯 HTTP 测试不传）。
   if (options.upgradeWebSocket) registerPushWebSocket(app, options.upgradeWebSocket);
+
+  // 未命中的 /api/* 直接返回 404 JSON，避免掉进 index.ts 的 SPA HTML 兜底返回假 200
+  app.all("/api/*", (c) => c.json({ error: "接口不存在" }, 404));
 }

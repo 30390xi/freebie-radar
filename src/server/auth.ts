@@ -12,7 +12,7 @@ import {
 } from "./config.ts";
 import { createHttp } from "./http.ts";
 import { randomToken, sha256Base64Url, sha256Hex, signToken, timingSafeEqualStr, verifySignedToken } from "./crypto.ts";
-import { adminHostAllowed, clientAddress, limitClientAction, limitUserAction } from "./security.ts";
+import { adminHostAllowed, clientAddress, isSecureRequest, limitClientAction, limitUserAction } from "./security.ts";
 import { burnPasswordCheck, clearPasswordFailures, hashPassword, passwordFailureRoom, passwordLockRemaining, registerPasswordFailure, validatePassword, verifyPassword } from "./password.ts";
 import { loginMethodsConfigured, loginWallActive } from "./login-wall.ts";
 import { disconnectPushSession } from "./push-ws.ts";
@@ -102,21 +102,10 @@ export type Identity = {
  * 会话
  * ------------------------------------------------------------------ */
 
-function isSecureRequest(c: Context): boolean {
-  const proto = c.req.header("x-forwarded-proto") ?? "";
-  if (proto.split(",")[0]?.trim() === "https") return true;
-  try {
-    return new URL(c.req.url).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 /** 删除 Cookie 时属性与签发保持一致（secure / httpOnly / sameSite / path），避免严格浏览器或代理下清不掉。 */
 function clearCookie(c: Context, name: string): void {
   deleteCookie(c, name, { httpOnly: true, sameSite: "Lax", path: "/", secure: isSecureRequest(c) });
 }
-
 export function createSession(c: Context, userId: number): void {
   const id = randomToken(32);
   const now = new Date();
