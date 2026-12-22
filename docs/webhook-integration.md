@@ -2,7 +2,7 @@
 
 个人推送的 Webhook 通道支持「渠道类型 + Payload 模板」：选好接收端类型后，表单自动预填一份可直接使用的 JSON 模板，站点按这份模板发 `POST`，接收端不必再自己写转换层。模板可改，留空时按渠道类型使用预置模板；老配置（没有类型和模板）仍发原来的 `{source, text, sentAt}`。
 
-个人 Bot（无公网 IP 的 QQ / Discord / Telegram / muse / grokbot / Claude Code 等）的 token 签发与 `/api/bot/items` 端点契约见 [个人 Bot 接入契约](./bot-integration.md)，文末第 4 节给出可直接复制给 Bot 的完整提示词。
+个人 Bot（无公网 IP 的 QQ / Discord / Telegram / muse / grokbot / Claude Code 等）的 token 签发与 `/api/bot/items` 端点契约见 [个人 Bot 接入契约](#_2-给个人-bot-的接入提示词-可直接复制)，文末第 4 节给出可直接复制给 Bot 的完整提示词。
 
 ---
 
@@ -76,4 +76,4 @@ WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{s
 
 ## 3. 关于 `llms.txt` / `/api/bot/manifest`
 
-本次**跳过**：接入契约已在本页与 [个人 Bot 接入契约](./bot-integration.md) 完整给出，端点与字段表稳定且可直接粘给 Bot；新增机器发现文件要额外维护一份与代码同步的清单，当前收益不足以抵消漂移成本。若后续 Bot 生态需要自动发现，可在 `/api/bot/manifest` 直接由服务端现有配置生成，而不用手写静态文件。
+本次**跳过**：接入契约已在本页与 [个人 Bot 接入契约](#_2-给个人-bot-的接入提示词-可直接复制) 完整给出，端点与字段表稳定且可直接粘给 Bot；新增机器发现文件要额外维护一份与代码同步的清单，当前收益不足以抵消漂移成本。若后续 Bot 生态需要自动发现，可在 `/api/bot/manifest` 直接由服务端现有配置生成，而不用手写静态文件。
