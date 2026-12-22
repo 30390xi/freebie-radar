@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { config, isPublicSite } from "./config.ts";
 import { isCloudMetadataAddress, isCloudMetadataHost } from "./cloud-metadata.ts";
+import { buildWebhookPayload, type WebhookChannelType } from "../shared/webhook-templates.ts";
 
 const blocked = new BlockList();
 for (const [network, prefix] of [
@@ -51,8 +52,15 @@ export async function resolveWebhookTarget(url: URL, resolver = lookup, allowPri
 }
 
 /** DNS validated once, then pinned in the actual socket lookup; redirects are never followed. */
-export async function postWebhook(urlString: string, text: string, secret = "", resolver = lookup): Promise<void> {
+export async function postWebhook(
+  urlString: string,
+  text: string,
+  secret = "",
+  resolver = lookup,
+  options: { type?: WebhookChannelType; template?: string } = {},
+): Promise<void> {
   const url = validateWebhookUrl(urlString);
+  const payload = buildWebhookPayload(text, { type: options.type, template: options.template, secret });
   const signal = AbortSignal.timeout(15_000);
   const target = await Promise.race([
     resolveWebhookTarget(url, resolver),
@@ -77,6 +85,6 @@ export async function postWebhook(urlString: string, text: string, secret = "", 
       else reject(new Error(status >= 300 && status < 400 ? "Webhook 不允许重定向，请填写最终地址" : `Webhook 返回 ${status}`));
     });
     req.on("error", reject);
-    req.end(JSON.stringify({ source: "freebie-radar", text, sentAt: new Date().toISOString() }));
+    req.end(payload);
   });
 }

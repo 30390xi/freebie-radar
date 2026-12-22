@@ -27,6 +27,7 @@ import { isBlocked, type BlockRule } from "./enrich/blocklist.ts";
 import { TitleDeduper, type DedupeEntry } from "./enrich/index.ts";
 import type { FreshItem } from "./collectors/index.ts";
 import { postWebhook as sendWebhook, validateWebhookUrl } from "./webhook.ts";
+import { validateWebhookTemplate } from "../shared/webhook-templates.ts";
 import { buildPreferenceProfile, reorderByPreference } from "./personalize.ts";
 import { getAiSettings } from "./enrich/ai-settings.ts";
 import { broadcastPersonalPush, invalidatePersonalPushUserCache, pushSocketConnectionCount, toPushItemPayload } from "./push-ws.ts";
@@ -214,6 +215,7 @@ export function saveUserPushConfigWithReceipt(userId: number, patch: UserPushPat
   // `"x" in raw` 的老规则会让 raw 全胜，把「采纳全站规则」悄悄覆盖掉。
   const nextSettings = normalizeSettings(patch, adoptGlobal ? withGlobalRules(cur.settings) : cur.settings, adoptGlobal ? FORCED_FROM_GLOBAL : []);
   if (nextSettings.webhookUrl) validateWebhookUrl(nextSettings.webhookUrl);
+  if (nextSettings.webhookTemplate) validateWebhookTemplate(nextSettings.webhookTemplate);
   if (!/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(nextSettings.quietHours) ||
       nextSettings.quietHours.split("-").some((part) => Number(part.slice(0, 2)) > 23 || Number(part.slice(3)) > 59)) {
     throw new Error("免打扰时段格式应为 HH:MM-HH:MM");
@@ -559,7 +561,10 @@ function matchUserSubscriptions(item: { title: string; summary?: string | null }
  * 所以 webhook 才是能真正落地的路子（顺带覆盖 Bark / 飞书 / 钉钉 / Slack / 自建）。
  */
 async function postWebhook(settings: PushSettings, text: string): Promise<void> {
-  await sendWebhook(settings.webhookUrl, text, settings.webhookSecret);
+  await sendWebhook(settings.webhookUrl, text, settings.webhookSecret, undefined, {
+    type: settings.webhookType,
+    template: settings.webhookTemplate,
+  });
 }
 async function sendToUser(user: ActiveUser, text: string): Promise<void> {
   try {

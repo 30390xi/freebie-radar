@@ -12,6 +12,7 @@ import { isPermanentTelegramError, sendTelegram } from "./telegram.ts";
 import { buildBatchFooterKeyboard, buildItemFeedbackKeyboard, telegramBotEnabled } from "./telegram-bot.ts";
 import type { FreshItem } from "./collectors/index.ts";
 import { CATEGORY_SET, KIND_ORDER, OBTAIN_SET } from "../shared/taxonomy.ts";
+import { MAX_WEBHOOK_TEMPLATE_LENGTH, isWebhookChannelType, type WebhookChannelType } from "../shared/webhook-templates.ts";
 import { broadcastGlobalPush, toPushItemPayload } from "./push-ws.ts";
 
 /* ------------------------------------------------------------------ *
@@ -86,6 +87,10 @@ export type PushSettings = {
   webhookUrl: string;
   /** 可选：随请求带 X-Radar-Secret 头，方便接收端校验来源 */
   webhookSecret: string;
+  /** 渠道类型：决定预置 payload 模板（飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / 通用 JSON） */
+  webhookType: WebhookChannelType;
+  /** 自定义 payload 模板；留空按 webhookType 使用预置模板 */
+  webhookTemplate: string;
   /** 静默时段行为：batch = 转入攒批早上发；drop = 静默期内不发送也不攒批 */
   quietAction: QuietAction;
   /** 静默时段按哪个时区算 */
@@ -148,6 +153,8 @@ export const DEFAULT_SETTINGS: PushSettings = {
   deliverVia: "telegram",
   webhookUrl: "",
   webhookSecret: "",
+  webhookType: "generic",
+  webhookTemplate: "",
   quietAction: "batch",
   timezone: "Asia/Shanghai",
   maxAgeHours: 72,
@@ -279,6 +286,8 @@ export function normalizeSettings(
   deliverVia: raw.deliverVia === "webhook" || raw.deliverVia === "telegram" || raw.deliverVia === "app" ? raw.deliverVia : base.deliverVia,
   webhookUrl: typeof raw.webhookUrl === "string" ? raw.webhookUrl.trim().slice(0, 500) : base.webhookUrl,
   webhookSecret: typeof raw.webhookSecret === "string" ? raw.webhookSecret.trim().slice(0, 200) : base.webhookSecret,
+  webhookType: isWebhookChannelType(raw.webhookType) ? raw.webhookType : base.webhookType,
+  webhookTemplate: typeof raw.webhookTemplate === "string" ? raw.webhookTemplate.trim().slice(0, MAX_WEBHOOK_TEMPLATE_LENGTH) : base.webhookTemplate,
     quietAction: raw.quietAction === "drop" || raw.quietAction === "batch" ? raw.quietAction : base.quietAction,
     timezone: typeof raw.timezone === "string" && raw.timezone ? raw.timezone : base.timezone,
     maxAgeHours: numOr(raw.maxAgeHours, base.maxAgeHours, 0, 720),

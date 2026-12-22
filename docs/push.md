@@ -30,6 +30,7 @@
 | `dedupeByTitle` | `true` | 跨源标题聚类去重（若开启 AI 语义去重，推送前还会再做一次同事件防重） |
 | `includePrice` / `includeDeadline` / `includeScore` / `includeObtain` / `includeAiReason` | 均 `true` | 控制推送卡片附带的信息字段 |
 | `deliverVia` / `webhookUrl` / `webhookSecret` | `telegram` | 投递通道：`telegram`（个人 Bot）/ `webhook`（POST JSON + `X-Radar-Secret`）/ `app`（不外发，投给该用户的 App 长连接，见 §5.1） |
+| `webhookType` / `webhookTemplate` | `generic` / `""` | webhook 渠道类型与 Payload 模板：预置飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / 通用 JSON，模板留空按类型回落预置；详见 [Webhook 渠道模板与个人 Bot 接入](./webhook-integration.md) |
 
 ## 3. 多专题路由（`routes`）
 

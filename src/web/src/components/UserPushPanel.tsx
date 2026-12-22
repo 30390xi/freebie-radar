@@ -14,6 +14,13 @@ import {
   Wand2,
 } from "lucide-react";
 import { t } from "../lib/i18n.ts";
+import {
+  WEBHOOK_CHANNEL_TYPES,
+  WEBHOOK_PLACEHOLDER_NAMES,
+  isWebhookChannelType,
+  webhookPreset,
+  type WebhookChannelType,
+} from "../../../shared/webhook-templates.ts";
 import type { Bootstrap } from "../lib/session.ts";
 import { PageHeading } from "./PageHeading.tsx";
 
@@ -95,6 +102,8 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
   const [chatInput, setChatInput] = useState("");
   const [webhookInput, setWebhookInput] = useState("");
   const [secretInput, setSecretInput] = useState("");
+  const [webhookTypeInput, setWebhookTypeInput] = useState<WebhookChannelType>("generic");
+  const [webhookTemplateInput, setWebhookTemplateInput] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
@@ -139,6 +148,8 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
         setChatInput(data.config.chatId);
         setWebhookInput(str(data.settings.webhookUrl, ""));
         setSecretInput(str(data.settings.webhookSecret, ""));
+        setWebhookTypeInput(isWebhookChannelType(data.settings.webhookType) ? data.settings.webhookType : "generic");
+        setWebhookTemplateInput(str(data.settings.webhookTemplate, ""));
       }
     } catch (e) {
       if (alive.current) setLoadError(e instanceof Error ? e.message : t("无法连接服务端"));
@@ -183,7 +194,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
 
   const s = (payload?.settings ?? {}) as Record<string, unknown>;
   const cfg = payload?.config;
-  useEffect(() => { setTested(false); }, [cfg?.botTokenMask, cfg?.chatId, cfg?.settings.webhookUrl, cfg?.settings.webhookSecret, cfg?.settings.deliverVia]);
+  useEffect(() => { setTested(false); }, [cfg?.botTokenMask, cfg?.chatId, cfg?.settings.webhookUrl, cfg?.settings.webhookSecret, cfg?.settings.webhookType, cfg?.settings.webhookTemplate, cfg?.settings.deliverVia]);
 
   if (loading) return <div className="panel p-6 text-[13px] text-ink-500">{t("加载个人推送配置中…")}</div>;
   if (!payload || !cfg) return <div role="alert" className="panel p-6 text-[13px] text-alert">{loadError ?? t("无法读取个人推送配置")} <button type="button" onClick={() => void load()} className="ml-2 underline">{t("重试")}</button></div>;
@@ -191,8 +202,12 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
   const viaApp = cfg.settings.deliverVia === "app";
   const viaWebhook = cfg.settings.deliverVia === "webhook";
   const ready = viaApp ? true : viaWebhook ? Boolean(cfg.settings.webhookUrl) : cfg.hasToken && Boolean(cfg.chatId);
+  const savedWebhookType = isWebhookChannelType(cfg.settings.webhookType) ? cfg.settings.webhookType : "generic";
   const credentialsDirty = viaWebhook
-    ? webhookInput.trim() !== str(cfg.settings.webhookUrl, "") || secretInput !== str(cfg.settings.webhookSecret, "")
+    ? webhookInput.trim() !== str(cfg.settings.webhookUrl, "") ||
+      secretInput !== str(cfg.settings.webhookSecret, "") ||
+      webhookTypeInput !== savedWebhookType ||
+      webhookTemplateInput.trim() !== str(cfg.settings.webhookTemplate, "")
     : Boolean(tokenInput.trim()) || chatInput.trim() !== cfg.chatId;
 
   return (
@@ -283,6 +298,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                   if (await save({ deliverVia: v, enabled: false })) {
                     setTokenInput(""); setChatInput(cfg.chatId);
                     setWebhookInput(str(cfg.settings.webhookUrl, "")); setSecretInput(str(cfg.settings.webhookSecret, ""));
+                    setWebhookTypeInput(savedWebhookType); setWebhookTemplateInput(str(cfg.settings.webhookTemplate, ""));
                     setDetected([]);
                     notify(t("渠道已切换，推送保持关闭；保存凭据并测试后再开启"));
                   }
@@ -309,9 +325,41 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                   className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
                 />
                 <span className="mt-1 block text-[11px] text-ink-500">
-                  {t("接收 POST JSON：source / text / sentAt。公开站不允许本机、内网地址或重定向，请填最终地址。")}
+                  {t("按所选渠道类型 POST JSON。公开站不允许本机、内网地址或重定向，请填最终地址。")}
                 </span>
               </label>
+              <label className="block">
+                <span className="text-[12px] font-medium text-ink-700">{t("渠道类型")}</span>
+                <select
+                  value={webhookTypeInput}
+                  onChange={(e) => {
+                    const next = isWebhookChannelType(e.target.value) ? e.target.value : "generic";
+                    setWebhookTypeInput(next);
+                    setWebhookTemplateInput(webhookPreset(next));
+                  }}
+                  className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
+                >
+                  {WEBHOOK_CHANNEL_TYPES.map((preset) => (
+                    <option key={preset.key} value={preset.key}>{t(preset.label)} · {t(preset.hint)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-[12px] font-medium text-ink-700">{t("Payload 模板（JSON）")}</span>
+                <textarea
+                  rows={4}
+                  value={webhookTemplateInput}
+                  onChange={(e) => setWebhookTemplateInput(e.target.value)}
+                  placeholder={webhookPreset(webhookTypeInput)}
+                  className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 font-mono text-[12px] leading-relaxed text-ink-950 outline-none focus:border-accent"
+                />
+                <span className="mt-1 block text-[11px] text-ink-500">
+                  {t("可用占位符：{placeholders}；留空按渠道类型使用预置模板。", { placeholders: WEBHOOK_PLACEHOLDER_NAMES.map((name) => `{{${name}}}`).join(" / ") })}
+                </span>
+              </label>
+              <button type="button" onClick={() => setWebhookTemplateInput(webhookPreset(webhookTypeInput))} className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100">
+                {t("恢复预置模板")}
+              </button>
               <label className="block">
                 <span className="text-[12px] font-medium text-ink-700">{t("校验密钥（可选）")}</span>
                 <input
@@ -319,13 +367,20 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                   autoComplete="new-password"
                   value={secretInput}
                   onChange={(e) => setSecretInput(e.target.value)}
-                  placeholder={t("会以 X-Radar-Secret 头发送")}
+                  placeholder={t("会以 X-Radar-Secret 头发送；WxPusher 的 appToken 也填这里")}
                   className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
                 />
               </label>
               <button type="button" onClick={async () => {
-                if (await save({ webhookUrl: webhookInput.trim(), webhookSecret: secretInput.trim() })) {
-                  setWebhookInput(webhookInput.trim()); setSecretInput(secretInput.trim()); notify(t("Webhook 凭据已保存"));
+                if (await save({
+                  webhookUrl: webhookInput.trim(),
+                  webhookSecret: secretInput.trim(),
+                  webhookType: webhookTypeInput,
+                  webhookTemplate: webhookTemplateInput.trim(),
+                })) {
+                  setWebhookInput(webhookInput.trim()); setSecretInput(secretInput.trim());
+                  setWebhookTypeInput(webhookTypeInput); setWebhookTemplateInput(webhookTemplateInput.trim());
+                  notify(t("Webhook 凭据已保存"));
                 }
               }} className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid">{t("保存 Webhook")}</button>
             </>
