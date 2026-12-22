@@ -14,6 +14,8 @@ import {
   type SqlValue,
 } from "./db.ts";
 import { randomToken, timingSafeEqualStr } from "./crypto.ts";
+import { authenticateBot, createBotToken, listBotTokens, revokeBotToken, rotateBotToken } from "./bot-token.ts";
+import { listBotItems } from "./bot-items.ts";
 import { registerSecurity, registerPublicCache, limitUserAction, adminHostAllowed, clientAddress } from "./security.ts";
 import { generateInitialPassword, hashPassword, validateLocalUsername, validatePassword } from "./password.ts";
 import { reconcileSourceCategory, getSourceHints, getManualClassification } from "./source-settings.ts";
@@ -1618,6 +1620,10 @@ export function registerApi(app: Hono, options: { upgradeWebSocket?: UpgradeWebS
     const method = c.req.method;
 
     if (path.startsWith("/api/ingest")) return next();
+    // Bot 接入：与采集回传同理，自己用独立 bot token 鉴权，不走登录墙 / 管理区闸门。
+    // 别把它挪到闸门之后 —— 个人 bot 没有会话，落在那儿会被 401/403 挡死。
+    // 放行到这里不等于公开：handler 里 authenticateBot() 才是真正的门禁。
+    if (path.startsWith("/api/bot/")) return next();
     if (path.startsWith("/api/auth/") || path === "/api/site/bootstrap") return next();
     // App 长连接自己校验会话：走到这里会被下面的管理区闸门挡掉（那条只给管理凭据）。
     if (path === PUSH_WS_PATH) return next();
@@ -4353,6 +4359,50 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
       "/rss/u/" + token + ".xml" + (mode !== "feed" ? "?mode=" + mode : ""),
       "user-" + user.id + "-" + mode,
     );
+  });
+
+  /* ---- 个人 Bot 专用接入（出站拉取） ---- */
+  /**
+   * GET /api/bot/items：给没有公网 IP 的个人 bot 出站拉条目。
+   * 只认独立 bot token（Authorization: Bearer frbot_...）：登录会话、ADMIN_TOKEN、
+   * INGEST_TOKEN、RSS token 全都不认。筛选口径与站点推送完全一致（见 bot-items.ts）。
+   */
+  app.get("/api/bot/items", (c) => {
+    const bot = authenticateBot(c);
+    if (!bot) return c.json({ error: "bot token 无效或已撤销" }, 401);
+    const limit = c.req.query("limit");
+    const after = c.req.query("after");
+    const result = listBotItems({
+      limit: limit === undefined ? undefined : Number(limit),
+      since: c.req.query("since") || undefined,
+      after: after === undefined ? undefined : Number(after),
+    });
+    return c.json(result);
+  });
+
+  /* ---- Bot token 管理：留在管理区，沿用 ADMIN_TOKEN 闸门 ---- */
+  app.get("/api/admin/bot-tokens", (c) => c.json({ tokens: listBotTokens() }));
+
+  app.post("/api/admin/bot-tokens", async (c) => {
+    const body = await jsonObject<{ name?: string }>(c);
+    const created = createBotToken(typeof body.name === "string" ? body.name : "");
+    // 明文只在这一次响应里出现；之后列表只能看到掩码。
+    return c.json({ token: created.token, view: created.view }, 201);
+  });
+
+  app.post("/api/admin/bot-tokens/:id/revoke", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "凭证 id 无效" }, 400);
+    if (!revokeBotToken(id)) return c.json({ error: "凭证不存在或已撤销" }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/admin/bot-tokens/:id/rotate", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "凭证 id 无效" }, 400);
+    const rotated = rotateBotToken(id);
+    if (!rotated) return c.json({ error: "凭证不存在或已撤销（已撤销请新建）" }, 404);
+    return c.json({ token: rotated.token, view: rotated.view });
   });
 
   // App 长连接：只有传入了 WebSocket 适配器才挂载（index.ts 传，纯 HTTP 测试不传）。

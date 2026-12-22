@@ -941,6 +941,16 @@ const MIGRATIONS: MigrationEntry[] = [
    * CREATE TABLE IF NOT EXISTS 天然幂等，回拨 user_version 重放安全。
    */
   guarded((conn) => repairSourceSeedVersionsTable(conn)),
+  /**
+   * v59：个人 Bot 专用接入凭证（表 `bot_tokens`）。
+   *
+   * 只存 sha256 摘要，不存明文（与 v51 的 app_auth_codes 同款）：
+   * 库被读走也换不出凭证；撤销只写 revoked_at，不改行，审计轨迹保留。
+   * 新表用 CREATE TABLE IF NOT EXISTS，回拨 user_version 重放只会空转。
+   * 独立表而不是给 users 加列：bot 凭证是站点级身份，与登录用户、RSS token、
+   * ADMIN_TOKEN、INGEST_TOKEN 全部正交，挂 users 会让「谁能发凭证」变成账号问题。
+   */
+  guarded((conn) => repairBotTokensTable(conn)),
 ];
 /**
  * 迁移链的段数 = 最新 user_version。
@@ -1437,6 +1447,22 @@ function repairSourceSeedVersionsTable(conn: DatabaseSync): void {
   `);
 }
 
+/** v59：bot_tokens 缺表自愈（uv 已过 59 的半成品库由结构修复兜底）。DDL 与 v59 迁移体一致。 */
+function repairBotTokensTable(conn: DatabaseSync): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS bot_tokens (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      name         TEXT NOT NULL DEFAULT '',
+      token_hash   TEXT NOT NULL UNIQUE,
+      token_mask   TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL,
+      revoked_at   TEXT,
+      last_used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_tokens_hash ON bot_tokens(token_hash);
+  `);
+}
+
 /** v56：为 `source_health` 补 `first_fail_at`（连续失败起始时间），重放安全。 */
 function repairSourceHealthBackoffColumns(conn: DatabaseSync): void {
   if (!tableExists(conn, "source_health")) repairSourceHealthTable(conn);
@@ -1645,6 +1671,8 @@ function structureRepairMigration(conn: DatabaseSync): void {
   repairSourceHealthBackoffColumns(conn);
   // v58：种子指纹账本缺表自愈（uv 已过 34 的半成品库）
   repairSourceSeedVersionsTable(conn);
+  // v59：bot 接入凭证账本缺表自愈
+  repairBotTokensTable(conn);
   // v49/v57：仅自愈 dedup_bucket 虚拟列与索引（纯 DDL）；
   // repairBankcardCategoryMigration 属于一次性数据迁移，不挂入结构自愈，避免覆盖管理员后续手动取消勾选的 bankcard。
   repairItemsDedupBucket(conn);
