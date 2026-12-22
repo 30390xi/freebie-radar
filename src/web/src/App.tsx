@@ -89,6 +89,7 @@ const AiPanel = lazy(async () => ({ default: (await import("./components/AiPanel
 const OpsPanel = lazy(async () => ({ default: (await import("./components/OpsPanel.tsx")).OpsPanel }));
 const SiteAdminPanel = lazy(async () => ({ default: (await import("./components/SiteAdminPanel.tsx")).SiteAdminPanel }));
 const UserPushPanel = lazy(async () => ({ default: (await import("./components/UserPushPanel.tsx")).UserPushPanel }));
+const BotAccessPanel = lazy(async () => ({ default: (await import("./components/BotAccessPanel.tsx")).BotAccessPanel }));
 const ChannelsPanel = lazy(async () => ({ default: (await import("./components/ChannelsPanel.tsx")).ChannelsPanel }));
 
 /** 自动开始导览：等首屏出现第一个可见的 [data-tour]，最多等这么久 */
@@ -284,13 +285,14 @@ const REPO_URL = "https://github.com/ZiChuanLan/freebie-radar";
 // 移动端顶栏图标按钮统一尺寸，5 个并排也不挤
 const ICON_BTN =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ink-200 bg-surface text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-950";
-const ADMIN_TABS = new Set<Tab>(["rules", "push", "ai", "ops", "site"]);
+const ADMIN_TABS = new Set<Tab>(["rules", "push", "ai", "ops", "site", "bot"]);
 const ADMIN_ENTRIES = [
   { key: "rules" as const, label: t("订阅与屏蔽"), desc: t("关键词订阅、屏蔽词防火墙"), icon: ShieldBan },
   { key: "push" as const, label: t("推送规则"), desc: t("推送时机、阈值、格式与免打扰"), icon: Zap },
   { key: "ai" as const, label: t("AI 引擎"), desc: t("规则初筛、审核模型、提示词与补审"), icon: Bot },
   { key: "ops" as const, label: t("数据源运维"), desc: t("采集开关、间隔、数据清理"), icon: Wrench },
   { key: "site" as const, label: t("站点设置"), desc: t("访问权限、用户、公告与版本"), icon: Globe2 },
+  { key: "bot" as const, label: t("Bot 接入"), desc: t("生成 token、选渠道与复制接入提示词"), icon: Code },
 ];
 
 export function App() {
@@ -2476,6 +2478,7 @@ export function App() {
             />
           )}
           {adminReady && tab === "site" && <SiteAdminPanel onPublicConfigChange={boot.reload} />}
+          {adminReady && tab === "bot" && <BotAccessPanel />}
           {adminReady && tab === "ops" && (
             <OpsPanel
               onClassificationChanged={() => { refreshAll(); hot.reload(); digestDetail.reload(); }}
