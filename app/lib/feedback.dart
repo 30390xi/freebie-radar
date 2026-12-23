@@ -2,6 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+
+/// 轻触反馈（列表行、卡片、频道药丸）。
+void hapticSelection() => HapticFeedback.selectionClick();
+
+/// 状态动作反馈（收藏、已读、关闭、撤销）。
+void hapticImpact() => HapticFeedback.lightImpact();
 /// 用系统浏览器打开链接（原文/正文里的外链都走这里）。
 ///
 /// 返回 false 表示没打开：调用方要把这件事告诉用户，
@@ -87,3 +93,5 @@ void showMessageOn(ScaffoldMessengerState messenger, String message) {
     ),
   );
 }
+
+

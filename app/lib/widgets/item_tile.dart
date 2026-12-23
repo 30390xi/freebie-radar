@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
 import '../format.dart';
+import '../feedback.dart';
 import '../models.dart';
 import 'item_thumb.dart';
+import 'press_scale.dart';
 
 /// 标题与元信息共用的左侧缩进槽：状态点 6 + 间距 8 = 14。
 ///
@@ -53,37 +55,44 @@ class ItemTile extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.rowY, AppSpace.md, AppSpace.rowY),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 缩略图槽位恒定：有图 / 无图 / 加载失败都是 48×48 圆角 8，
-                // 行高和文字起始位置不随「这条有没有配图」变化。
-                ItemThumb(
-                  imageUrl: item.imageUrl,
-                  category: item.category,
-                  kind: item.kind,
-                ),
-                const SizedBox(width: AppSpace.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _titleRow(colors),
-                      const SizedBox(height: AppSpace.xs),
-                      Padding(
-                        padding: const EdgeInsets.only(left: _textSlot),
-                        child: _metaRow(context, colors, badge),
-                      ),
-                    ],
+        PressScale(
+          child: InkWell(
+            onTap: () {
+              hapticSelection();
+              onTap();
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.rowY, AppSpace.md, AppSpace.rowY),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 缩略图槽位恒定：有图 / 无图 / 加载失败都是 48×48 圆角 8，
+                  // 行高和文字起始位置不随「这条有没有配图」变化。
+                  // 带图条目参与 Hero 飞行，和详情页共享同一张图。
+                  ItemThumb(
+                    imageUrl: item.imageUrl,
+                    category: item.category,
+                    kind: item.kind,
+                    heroTag: item.imageUrl == null ? null : ItemThumb.heroTagFor(item.id),
                   ),
-                ),
-                const SizedBox(width: AppSpace.xs),
-                _star(colors),
-              ],
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _titleRow(context, colors),
+                        const SizedBox(height: AppSpace.xs),
+                        Padding(
+                          padding: const EdgeInsets.only(left: _textSlot),
+                          child: _metaRow(context, colors, badge),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpace.xs),
+                  _star(context, colors),
+                ],
+              ),
             ),
           ),
         ),
@@ -92,7 +101,8 @@ class ItemTile extends StatelessWidget {
     );
   }
 
-  Widget _titleRow(AppColors colors) {
+  Widget _titleRow(BuildContext context, AppColors colors) {
+    final duration = AppMotion.of(context, AppMotion.standard);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -102,7 +112,9 @@ class ItemTile extends StatelessWidget {
           child: SizedBox(
             width: 6,
             height: 6,
-            child: DecoratedBox(
+            child: AnimatedContainer(
+              duration: duration,
+              curve: AppMotion.ease,
               decoration: BoxDecoration(
                 color: read ? Colors.transparent : colors.accent,
                 shape: BoxShape.circle,
@@ -112,13 +124,18 @@ class ItemTile extends StatelessWidget {
         ),
         const SizedBox(width: AppSpace.sm),
         Expanded(
-          child: Text(
-            item.title.isEmpty ? '(无标题)' : item.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          // 已读/未读切换时字重与颜色平滑过渡，不做硬切。
+          child: AnimatedDefaultTextStyle(
+            duration: duration,
+            curve: AppMotion.ease,
             style: read
                 ? AppType.rowTitleRead.copyWith(color: colors.ink500)
                 : AppType.rowTitle.copyWith(color: colors.ink950),
+            child: Text(
+              item.title.isEmpty ? '(无标题)' : item.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
       ],
@@ -199,21 +216,40 @@ class ItemTile extends StatelessWidget {
   }
 
   /// 星标热区 44×44（图标 24），和列表行左内边距一起保证「手指够得着」。
-  Widget _star(AppColors colors) {
+  Widget _star(BuildContext context, AppColors colors) {
     return SizedBox(
       width: 44,
       height: 44,
       child: Tooltip(
         message: item.starred ? '取消收藏' : '收藏',
         child: InkResponse(
-          onTap: onToggleStar,
+          onTap: onToggleStar == null
+              ? null
+              : () {
+                  hapticImpact();
+                  onToggleStar!();
+                },
           radius: 22,
-          child: Icon(
-            item.starred ? Icons.star : Icons.star_border,
-            size: 24,
-            // 星标是本行唯一的操作按钮：ink300 在白底只有 1.47:1（深色 2.32:1），
-            // 达不到非文字控件 3:1 的下限；ink400 是 5.09 / 6.20，仍未收藏态但看得见。
-            color: item.starred ? colors.accent : colors.ink400,
+          // 星标状态变化淡入 + 轻微缩放，不硬切图标。
+          child: AnimatedSwitcher(
+            duration: AppMotion.of(context, AppMotion.standard),
+            switchInCurve: AppMotion.ease,
+            switchOutCurve: AppMotion.ease,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.8, end: 1).animate(animation),
+                child: child,
+              ),
+            ),
+            child: Icon(
+              item.starred ? Icons.star : Icons.star_border,
+              key: ValueKey<bool>(item.starred),
+              size: 24,
+              // 星标是本行唯一的操作按钮：ink300 在白底只有 1.47:1（深色 2.32:1），
+              // 达不到非文字控件 3:1 的下限；ink400 是 5.09 / 6.20，仍未收藏态但看得见。
+              color: item.starred ? colors.accent : colors.ink400,
+            ),
           ),
         ),
       ),

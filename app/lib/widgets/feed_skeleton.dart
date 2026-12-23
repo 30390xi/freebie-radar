@@ -20,12 +20,20 @@ class FeedSkeleton extends StatefulWidget {
 class _FeedSkeletonState extends State<FeedSkeleton> {
   Timer? _breath;
   bool _dim = false;
+  bool? _reduceMotion;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (reduce == _reduceMotion) return;
+    _reduceMotion = reduce;
+    _breath?.cancel();
+    _breath = null;
+    _dim = false;
+    if (reduce) return;
     // 600ms 翻转一次 → 一个呼吸周期 1.2s。
-    _breath = Timer.periodic(const Duration(milliseconds: 600), (_) {
+    _breath = Timer.periodic(AppMotion.breath, (_) {
       if (mounted) setState(() => _dim = !_dim);
     });
   }
@@ -42,8 +50,8 @@ class _FeedSkeletonState extends State<FeedSkeleton> {
     return IgnorePointer(
       child: AnimatedOpacity(
         opacity: _dim ? 0.45 : 1,
-        duration: const Duration(milliseconds: 600),
-        curve: Curves.easeInOut,
+        duration: AppMotion.of(context, AppMotion.breath),
+        curve: AppMotion.ease,
         child: ListView.builder(
           physics: const NeverScrollableScrollPhysics(),
           itemCount: widget.rows,

@@ -223,3 +223,32 @@ abstract final class AppType {
     letterSpacing: 0.2,
   );
 }
+
+
+/// 动效刻度：三档时长 + 两条曲线，全站统一从这里取，不散落魔法数字。
+///
+/// 系统开启「减少动画」（`MediaQuery.disableAnimations`）时，[of] 返回零时长，
+/// 调用方直接把返回值交给 Animated* 组件即可，不需要各自再判一次。
+abstract final class AppMotion {
+  /// 即时反馈：按压、状态点、图标切换。
+  static const Duration instant = Duration(milliseconds: 120);
+
+  /// 常规微交互：展开、淡入淡出、列表状态切换。
+  static const Duration standard = Duration(milliseconds: 220);
+
+  /// 页面转场、底部面板。
+  static const Duration page = Duration(milliseconds: 300);
+
+  /// 骨架屏半周期（600ms 翻转一次 → 1.2s 一次呼吸）。
+  static const Duration breath = Duration(milliseconds: 600);
+
+  /// 标准减速曲线，无过冲。
+  static const Curve ease = Curves.easeOutCubic;
+
+  /// 轻微弹簧：最大过冲约 2.04%（控制在 3% 内），用于筛选面板弹出与按压回弹。
+  static const Curve spring = Cubic(0.2, 1.25, 0.4, 1.0);
+
+  /// 按系统的「减少动画」设置返回时长：禁用时为零。
+  static Duration of(BuildContext context, Duration duration) =>
+      MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
+}

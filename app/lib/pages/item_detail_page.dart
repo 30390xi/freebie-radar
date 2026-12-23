@@ -8,6 +8,7 @@ import '../design/tokens.dart';
 import '../feedback.dart';
 import '../format.dart';
 import '../models.dart';
+import '../widgets/item_thumb.dart';
 import '../widgets/item_tile.dart';
 import 'login_page.dart';
 
@@ -113,6 +114,7 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
         return;
       }
       final next = !_item.starred;
+      hapticImpact();
       final result = await state.setStarred(_item, next);
       if (!mounted) return;
       setState(() => _item = _item.copyWith(starred: result?.starred ?? next));
@@ -124,6 +126,7 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
     _guarded(() async {
       final state = AppScope.read(context);
       final next = !state.isRead(_item);
+      hapticImpact();
       final result = await state.setRead(_item, next);
       if (!mounted) return;
       setState(() => _item = _item.copyWith(read: result?.read ?? next));
@@ -141,6 +144,7 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
       // 先把 messenger 与回调抓在手里：pop 之后这个 State 已卸载，widget 不再可靠。
       final messenger = ScaffoldMessenger.of(context);
       final onChanged = widget.onChanged;
+      hapticImpact();
       final result = await state.setHidden(_item, true);
       if (!mounted) return;
       setState(() => _item = _item.copyWith(status: (result?.hidden ?? true) ? 'ignored' : 'active'));
@@ -148,6 +152,7 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
       Navigator.of(context).pop();
       final item = _item.copyWith(status: 'active');
       showUndoMessageOn(messenger, '已关闭这条', () async {
+        hapticImpact();
         try {
           await state.setHidden(item, false);
           onChanged(item, restored: true);
@@ -241,16 +246,21 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
           ],
           if (_item.imageUrl != null) ...[
             const SizedBox(height: AppSpace.lg),
-            ClipRRect(
-              borderRadius: AppRadius.mdAll,
-              child: Image.network(
-                _item.imageUrl!,
-                width: double.infinity,
-                height: 200,
-                // 竖版活动图用 topCenter 裁：从顶部开始才看得到标题，不是中间那块。
-                alignment: Alignment.topCenter,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            // 与列表行同 tag：进入/返回时缩略图共享飞行，页面切换不再是纯位移。
+            Hero(
+              tag: ItemThumb.heroTagFor(_item.id),
+              flightShuttleBuilder: (_, _, _, _, _) => ItemThumb.flightShuttle(_item.imageUrl!),
+              child: ClipRRect(
+                borderRadius: AppRadius.mdAll,
+                child: Image.network(
+                  _item.imageUrl!,
+                  width: double.infinity,
+                  height: 200,
+                  // 竖版活动图用 topCenter 裁：从顶部开始才看得到标题，不是中间那块。
+                  alignment: Alignment.topCenter,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
               ),
             ),
           ],
@@ -483,20 +493,36 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
                     style: AppType.meta.copyWith(color: colors.ink500),
                   ),
                   const SizedBox(width: AppSpace.xs),
-                  Icon(
-                    _aiExpanded ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: colors.ink400,
+                  AnimatedSwitcher(
+                    duration: AppMotion.of(context, AppMotion.standard),
+                    switchInCurve: AppMotion.ease,
+                    switchOutCurve: AppMotion.ease,
+                    transitionBuilder: (child, animation) => RotationTransition(
+                      turns: Tween<double>(begin: 0.5, end: 1).animate(animation),
+                      child: child,
+                    ),
+                    child: Icon(
+                      _aiExpanded ? Icons.expand_less : Icons.expand_more,
+                      key: ValueKey<bool>(_aiExpanded),
+                      size: 18,
+                      color: colors.ink400,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          if (_aiExpanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
-              child: Text(reason, style: AppType.meta.copyWith(color: colors.ink500)),
-            ),
+          AnimatedSize(
+            duration: AppMotion.of(context, AppMotion.standard),
+            curve: AppMotion.ease,
+            alignment: Alignment.topCenter,
+            child: _aiExpanded
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
+                    child: Text(reason, style: AppType.meta.copyWith(color: colors.ink500)),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ),
     );
@@ -621,18 +647,36 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 22, color: color),
+              AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.standard),
+                switchInCurve: AppMotion.ease,
+                switchOutCurve: AppMotion.ease,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: Icon(icon, key: ValueKey<IconData>(icon), size: 22, color: color),
+              ),
               const SizedBox(height: 2),
               // 4 字标签（取消收藏/标记已读）在 360 宽 + 1.5× 字号下 56 宽排不下，
               // 走 scaleDown 缩字号而不是 ellipsis 截断。
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.micro.copyWith(color: color),
+                child: AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppMotion.standard),
+                  switchInCurve: AppMotion.ease,
+                  switchOutCurve: AppMotion.ease,
+                  child: Text(
+                    label,
+                    key: ValueKey<String>(label),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.micro.copyWith(color: color),
+                  ),
                 ),
               ),
             ],

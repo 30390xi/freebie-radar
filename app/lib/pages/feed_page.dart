@@ -9,6 +9,7 @@ import '../feed_controller.dart';
 import '../feed_query.dart';
 import '../feedback.dart';
 import '../models.dart';
+import '../push_socket.dart';
 import '../widgets/error_view.dart';
 import '../widgets/feed_skeleton.dart';
 import '../widgets/item_tile.dart';
@@ -43,6 +44,9 @@ class _FeedPageState extends State<FeedPage> {
   final List<PushItemStateChanged> _pendingPushActions = <PushItemStateChanged>[];
   bool _initialLoadDone = false;
   bool _lastLoggedIn = false;
+  StreamSubscription<PushItem>? _pushNewSub;
+  /// 推送新增 / 撤销恢复的条目 id：这些行用淡入上移入场，其余行不参与动画。
+  final Set<int> _freshIds = <int>{};
 
   @override
   void initState() {
@@ -51,6 +55,7 @@ class _FeedPageState extends State<FeedPage> {
     _lastLoggedIn = _state.isLoggedIn;
     _state.addListener(_onAppStateChanged);
     _pushStateSub = _state.pushItemStateChanges.listen(_onPushItemStateChanged);
+    _pushNewSub = _state.pushNewItems.listen(_onPushNewItem);
     _controller = FeedController(
       api: _state.api,
       initialQuery: FeedQuery(preset: _initialPreset(), limit: 20),
@@ -88,6 +93,7 @@ class _FeedPageState extends State<FeedPage> {
     _state.removeListener(_onAppStateChanged);
     _controller.removeListener(_onControllerChanged);
     _pushStateSub?.cancel();
+    _pushNewSub?.cancel();
     _debounce?.cancel();
     _scrollController.dispose();
     _channelScrollController.dispose();
@@ -150,6 +156,16 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
+  /// 推送到达：只刷新普通频道列表（固定视图 / 搜索 / 筛选下口径不同，不插行）；
+  /// 走静默刷新，旧行保留到新结果回来，新增行淡入，不切骨架不闪屏。
+  void _onPushNewItem(PushItem item) {
+    if (!mounted) return;
+    final query = _controller.query;
+    if (FixedView.byKey(query.preset) != null || query.hasFilters) return;
+    _freshIds.add(item.id);
+    unawaited(_controller.refreshSilently());
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
@@ -167,6 +183,7 @@ class _FeedPageState extends State<FeedPage> {
     }
     // 先把选中项滚进视口再取数：等 `updateQuery` 的响应回来才滚动的话，
     // 慢网络下用户会盯着一排「没选中」的频道等好几秒。
+    _freshIds.clear();
     _revealPreset(key);
     await _state.rememberPreset(key);
     if (!mounted) return;
@@ -192,6 +209,7 @@ class _FeedPageState extends State<FeedPage> {
     // 输入停 350ms 再发请求：逐字请求会把后端打满，而且响应顺序还可能乱。
     _debounce = Timer(const Duration(milliseconds: 350), () {
       if (!mounted) return;
+      _freshIds.clear();
       _controller.updateQuery(_controller.query.copyWith(search: text, offset: 0));
     });
   }
@@ -205,6 +223,7 @@ class _FeedPageState extends State<FeedPage> {
       taxonomy: taxonomy,
     );
     if (next == null || !mounted) return;
+    _freshIds.clear();
     await _controller.updateQuery(next);
   }
 
@@ -268,6 +287,7 @@ class _FeedPageState extends State<FeedPage> {
               // 跨频道/「已关闭」视图里撤销都不插回：条目状态与当前列表口径不一致。
               if (_controller.query.preset != presetAtOpen) return;
               if (presetAtOpen == FixedView.hidden.key) return;
+              _freshIds.add(updated.id);
               _controller.restoreItem(updated, index: index < 0 ? null : index);
             } else if (removed) {
               _controller.removeItem(updated.id);
@@ -387,7 +407,10 @@ class _FeedPageState extends State<FeedPage> {
         // 外层是热区（≥44），药丸本体只有 32×scale，视觉不再被热区撑胖。
         height: pillHeight + 12 > 44 ? pillHeight + 12 : 44,
         child: InkWell(
-          onTap: onTap,
+          onTap: () {
+            hapticSelection();
+            onTap();
+          },
           borderRadius: AppRadius.mdAll,
           child: Center(
             child: Container(
@@ -433,7 +456,10 @@ class _FeedPageState extends State<FeedPage> {
             child: Tooltip(
               message: '筛选',
               child: InkWell(
-                onTap: _openFilters,
+                onTap: () {
+                  hapticSelection();
+                  _openFilters();
+                },
                 borderRadius: AppRadius.mdAll,
                 child: Center(
                   child: Stack(
@@ -524,41 +550,74 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   Widget _buildList(AppColors colors) {
+    final Widget child;
     // 首屏（还没有任何条目）才铺骨架：切频道/下拉刷新时保留旧行，
     // 骨架闪一下比看见旧数据更难看。
     if (_controller.loading && _controller.items.isEmpty) {
-      return const FeedSkeleton();
-    }
-    if (_controller.error != null) {
-      return ErrorView(
+      child = const FeedSkeleton(key: ValueKey('feed-skeleton'));
+    } else if (_controller.error != null) {
+      child = ErrorView(
+        key: const ValueKey('feed-error'),
         title: '加载失败',
         message: _controller.error!,
         onRetry: _controller.refresh,
         onEditBaseUrl: _openBaseUrlDialog,
       );
+    } else if (_controller.items.isEmpty) {
+      child = RefreshIndicator(
+        key: const ValueKey('feed-empty'),
+        color: colors.accent,
+        backgroundColor: colors.surface,
+        onRefresh: _controller.refresh,
+        child: _emptyState(colors),
+      );
+    } else {
+      child = RefreshIndicator(
+        key: const ValueKey('feed-list'),
+        color: colors.accent,
+        backgroundColor: colors.surface,
+        onRefresh: _controller.refresh,
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: _controller.items.length + 1,
+          itemBuilder: (context, index) {
+            if (index == _controller.items.length) return _footer(colors);
+            return _tile(_controller.items[index], index);
+          },
+        ),
+      );
     }
-    if (_controller.items.isEmpty) {
-      return RefreshIndicator(onRefresh: _controller.refresh, child: _emptyState(colors));
-    }
-    return RefreshIndicator(
-      onRefresh: _controller.refresh,
-      child: ListView.builder(
-        controller: _scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _controller.items.length + 1,
-        itemBuilder: (context, index) {
-          if (index == _controller.items.length) return _footer(colors);
-          final item = _controller.items[index];
-          return ItemTile(
-            item: item,
-            read: _state.isRead(item),
-            categoryLabel: _state.taxonomy?.labelOfCategory(item.category) ?? (item.category ?? ''),
-            showDivider: index < _controller.items.length - 1,
-            onTap: () => _openItem(item),
-            onToggleStar: () => _toggleStar(item),
-          );
-        },
+    // 骨架 / 错误 / 空态 / 列表之间淡入淡出，状态切换不硬切。
+    return AnimatedSwitcher(
+      duration: AppMotion.of(context, AppMotion.standard),
+      switchInCurve: AppMotion.ease,
+      switchOutCurve: AppMotion.ease,
+      child: child,
+    );
+  }
+
+  Widget _tile(RadarItem item, int index) {
+    final tile = ItemTile(
+      item: item,
+      read: _state.isRead(item),
+      categoryLabel: _state.taxonomy?.labelOfCategory(item.category) ?? (item.category ?? ''),
+      showDivider: index < _controller.items.length - 1,
+      onTap: () => _openItem(item),
+      onToggleStar: () => _toggleStar(item),
+    );
+    if (!_freshIds.contains(item.id)) return tile;
+    // 推送新增 / 撤销恢复的行：淡入 + 轻微上移，列表不整体跳动。
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('fresh-${item.id}'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: AppMotion.of(context, AppMotion.standard),
+      curve: AppMotion.ease,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(offset: Offset(0, (1 - value) * 8), child: child),
       ),
+      child: tile,
     );
   }
 

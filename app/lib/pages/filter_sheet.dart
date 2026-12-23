@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../feed_query.dart';
+import '../design/tokens.dart';
 import '../models.dart';
 
 /// 筛选面板：时间窗、排序、分类、来源。
@@ -25,10 +26,21 @@ class FilterSheet extends StatefulWidget {
     required FeedQuery query,
     required Taxonomy taxonomy,
   }) {
+    // 拖拽手柄 + 整张面板可下拉关闭；弹出用轻微弹簧（过冲约 2%），关闭走标准减速。
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return showModalBottomSheet<FeedQuery>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      enableDrag: true,
+      sheetAnimationStyle: reduce
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: AppMotion.page,
+              reverseDuration: AppMotion.page,
+              curve: AppMotion.spring,
+              reverseCurve: AppMotion.ease,
+            ),
       builder: (context) => FilterSheet(query: query, taxonomy: taxonomy),
     );
   }

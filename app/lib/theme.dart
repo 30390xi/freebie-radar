@@ -230,5 +230,51 @@ ThemeData buildTheme(Brightness brightness) {
       selectionColor: colors.accent.withValues(alpha: 0.20),
       selectionHandleColor: colors.accent,
     ),
+    // 全平台统一 iOS 式水平滑入 + 轻微淡入，时长取 AppMotion.page（300ms）。
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: IosSlideFadeTransitionsBuilder(),
+        TargetPlatform.iOS: IosSlideFadeTransitionsBuilder(),
+        TargetPlatform.macOS: IosSlideFadeTransitionsBuilder(),
+        TargetPlatform.windows: IosSlideFadeTransitionsBuilder(),
+        TargetPlatform.linux: IosSlideFadeTransitionsBuilder(),
+        TargetPlatform.fuchsia: IosSlideFadeTransitionsBuilder(),
+      },
+    ),
   );
+}
+
+
+/// iOS 式页面转场：新页从右侧 8% 滑入并轻微淡入（0.85 → 1），返回对称；
+/// 被压在下面的旧页同时左移 4%，不改透明度（避免露底）。
+///
+/// 时长走 [AppMotion.page]（300ms），系统禁用动画时直接返回 child。
+class IosSlideFadeTransitionsBuilder extends PageTransitionsBuilder {
+  const IosSlideFadeTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => AppMotion.page;
+
+  @override
+  Duration get reverseTransitionDuration => AppMotion.page;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final enter = animation.drive(CurveTween(curve: AppMotion.ease));
+    final exit = secondaryAnimation.drive(CurveTween(curve: AppMotion.ease));
+    return SlideTransition(
+      position: Tween<Offset>(begin: Offset.zero, end: const Offset(-0.04, 0)).animate(exit),
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0.08, 0), end: Offset.zero).animate(enter),
+        child: FadeTransition(opacity: Tween<double>(begin: 0.85, end: 1).animate(enter), child: child),
+      ),
+    );
+  }
 }

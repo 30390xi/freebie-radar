@@ -76,6 +76,26 @@ class FeedController extends ChangeNotifier {
     _notify();
   }
 
+  /// 推送到达时的静默增量刷新：保留现有行直到新结果回来，只把新增条目插到顶部；
+  /// 失败或响应过期时保持原列表，不切骨架、不清空（避免闪屏）。
+  Future<void> refreshSilently() async {
+    if (_disposed) return;
+    final generation = _generation;
+    try {
+      final page = await api.items(_query);
+      if (generation != _generation || _disposed) return;
+      final known = _items.map((item) => item.id).toSet();
+      final fresh = page.items.where((item) => !known.contains(item.id)).toList(growable: false);
+      if (fresh.isEmpty && page.total == _total) return;
+      _items = [...fresh, ..._items];
+      _total = page.total;
+      _error = null;
+      _notify();
+    } on ApiFailure {
+      // 静默失败：保留现有列表，等下次刷新 / 切频道再取
+    }
+  }
+
   /// 触底加载下一页。已经在加载 / 没有更多 / 处在上一次错误里就不再发请求。
   Future<void> loadMore() async {
     if (!canLoadMore) return;

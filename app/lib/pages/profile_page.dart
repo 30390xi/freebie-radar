@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../design/tokens.dart';
 import '../feedback.dart';
 import '../update_check.dart';
+import '../widgets/press_scale.dart';
 import '../widgets/error_view.dart';
 import 'login_page.dart';
 import 'push_settings_page.dart';
@@ -379,8 +380,14 @@ class _ProfilePageState extends State<ProfilePage> {
     VoidCallback? onTap,
   }) {
     final showChevron = onTap != null && trailing == null;
-    return InkWell(
-      onTap: onTap,
+    return PressScale(
+      child: InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                hapticSelection();
+                onTap();
+              },
       child: SizedBox(
         height: 56,
         child: Padding(
@@ -416,6 +423,7 @@ class _ProfilePageState extends State<ProfilePage> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

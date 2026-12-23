@@ -8,20 +8,28 @@ import '../design/tokens.dart';
 /// 标题与元信息始终从「16 + 48 + 12」起。无图不是留白，而是按类别画一个单色符号；
 /// 加载失败直接复用同一个 [CategoryGlyph]，不做两级降级，也不会出现「左边一个洞」。
 class ItemThumb extends StatelessWidget {
-  const ItemThumb({super.key, this.imageUrl, this.category, this.kind});
+  const ItemThumb({super.key, this.imageUrl, this.category, this.kind, this.heroTag});
 
   /// 槽位边长（设计稿 44–48 区间的上限，别再大）。
   static const double size = 48;
+
+  /// 列表行与详情页共享缩略图用的 Hero tag；只有带图条目参与飞行。
+  static String heroTagFor(int itemId) => 'item-thumb-$itemId';
+
+  /// Hero 飞行中的缩略图：列表与详情两端共用同一套裁切与圆角。
+  static Widget flightShuttle(String imageUrl) => _ThumbFlight(imageUrl: imageUrl);
 
   final String? imageUrl;
   final String? category;
   final String? kind;
 
+  /// 非空时把缩略图包进 Hero，和详情页同 tag 的图片共享转场。
+  final String? heroTag;
   @override
   Widget build(BuildContext context) {
     final glyph = CategoryGlyph(category: category, kind: kind);
     final url = imageUrl;
-    return ClipRRect(
+    final thumb = ClipRRect(
       borderRadius: AppRadius.mdAll,
       child: SizedBox(
         width: size,
@@ -39,6 +47,36 @@ class ItemThumb extends StatelessWidget {
                     wasSynchronouslyLoaded || frame != null ? child : glyph,
                 errorBuilder: (_, _, _) => glyph,
               ),
+      ),
+    );
+    if (url == null || url.isEmpty || heroTag == null) return thumb;
+    return Hero(
+      tag: heroTag!,
+      flightShuttleBuilder: (_, _, _, _, _) => ItemThumb.flightShuttle(url),
+      child: thumb,
+    );
+  }
+}
+
+
+/// Hero 飞行中的缩略图：列表 48×48 与详情 200 高尺寸差很大，
+/// 飞行期间统一渲染成圆角 8 的 cover 图，避免用详情页的大图在小尺寸里被裁得难看。
+class _ThumbFlight extends StatelessWidget {
+  const _ThumbFlight({required this.imageUrl});
+
+  final String imageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      child: ClipRRect(
+        borderRadius: AppRadius.mdAll,
+        child: Image.network(
+          imageUrl,
+          fit: BoxFit.cover,
+          alignment: Alignment.center,
+          errorBuilder: (_, _, _) => const SizedBox.expand(),
+        ),
       ),
     );
   }

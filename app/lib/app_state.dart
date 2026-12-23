@@ -125,6 +125,7 @@ class AppState extends ChangeNotifier {
   final StreamController<int> _pushOpenItems = StreamController<int>.broadcast();
   final StreamController<String> _pushNotices = StreamController<String>.broadcast();
   final StreamController<PushItemStateChanged> _pushItemStateChanges = StreamController<PushItemStateChanged>.broadcast();
+  final StreamController<PushItem> _pushNewItems = StreamController<PushItem>.broadcast();
   int? _queuedPushItemId;
   final List<PushItemStateChanged> _queuedPushItemActions = <PushItemStateChanged>[];
 
@@ -172,6 +173,9 @@ class AppState extends ChangeNotifier {
 
   /// 通知快捷动作（收藏 / 关闭）成功后的状态变更；列表页订阅后同步本地行。
   Stream<PushItemStateChanged> get pushItemStateChanges => _pushItemStateChanges.stream;
+
+  /// 长连接推来的新条目；列表页订阅后做静默增量刷新（不切骨架、不清空旧行）。
+  Stream<PushItem> get pushNewItems => _pushNewItems.stream;
 
   /// 冷启动时通知点击可能早于订阅者：这里取一次排队的 id。
   int? takeQueuedPushItem() {
@@ -490,6 +494,7 @@ class AppState extends ChangeNotifier {
       body: _pushBody(item),
     )));
     unawaited(_rememberPushItem(item.id));
+    if (!_pushNewItems.isClosed) _pushNewItems.add(item);
   }
 
   String _pushBody(PushItem item) {
@@ -550,6 +555,7 @@ class AppState extends ChangeNotifier {
     unawaited(_pushOpenItems.close());
     unawaited(_pushNotices.close());
     unawaited(_pushItemStateChanges.close());
+    unawaited(_pushNewItems.close());
     super.dispose();
   }
 
