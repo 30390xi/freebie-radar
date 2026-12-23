@@ -51,7 +51,7 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 
 ### 用户自助签发（`/api/me/bot-tokens`）
 
-公开站的登录用户可以在自己账号下自助签发 Bot token，不用等管理员代建。四个端点都要求登录会话（`radar_session` Cookie），站点暂停个人功能（`personalSuspended`）期间一律 `403`，并按用户限流（读 60 次/分钟、写 10 次/分钟，超限 `429` + `Retry-After`）。
+公开站的登录用户可以在自己账号下自助签发 Bot token，不用等管理员代建（页面入口与三步上手见 [Muse 零部署接入](./muse-quickstart.md)）。四个端点都要求登录会话（`radar_session` Cookie），站点暂停个人功能（`personalSuspended`）期间一律 `403`，并按用户限流（读 60 次/分钟、写 10 次/分钟，超限 `429` + `Retry-After`）。
 
 | 动作 | 请求 | 说明 |
 | --- | --- | --- |

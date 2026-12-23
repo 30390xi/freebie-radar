@@ -2684,6 +2684,7 @@ export function App() {
                 />
               )}
               <UserPushPanel key={me.id} boot={bootData} />
+              {!personalSuspended && <BotAccessPanel key={`bot-${me.id}`} mode="personal" />}
             </div>
           )}
           {adminReady && tab === "site" && (
@@ -2700,7 +2701,7 @@ export function App() {
             />
           )}
           {adminReady && tab === "site" && <SiteAdminPanel onPublicConfigChange={boot.reload} />}
-          {adminReady && tab === "bot" && <BotAccessPanel isPublicSite={isPublicSite} />}
+          {adminReady && tab === "bot" && <BotAccessPanel mode="admin" isPublicSite={isPublicSite} />}
           {adminReady && tab === "ops" && (
             <OpsPanel
               onClassificationChanged={() => { refreshAll(); hot.reload(); digestDetail.reload(); }}

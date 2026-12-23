@@ -2,7 +2,7 @@
 
 个人推送的 Webhook 通道支持「渠道类型 + Payload 模板」：选好接收端类型后，表单自动预填一份可直接使用的 JSON 模板，站点按这份模板发 `POST`，接收端不必再自己写转换层。模板可改，留空时按渠道类型使用预置模板；老配置（没有类型和模板）仍发原来的 `{source, text, sentAt}`。
 
-个人 Bot（无公网 IP 的 QQ / Discord / Telegram / muse / grokbot / Claude Code 等）的 token 签发与 `/api/bot/items` 端点契约见 [个人 Bot 接入契约](#_2-给个人-bot-的接入提示词-可直接复制)，文末第 4 节给出可直接复制给 Bot 的完整提示词。
+个人 Bot（无公网 IP 的 QQ / Discord / Telegram / muse / grokbot / Claude Code 等）的 token 签发与 `/api/bot/items` 端点契约见 [个人 Bot 接入契约](#_2-给个人-bot-的接入提示词-可直接复制)，文末第 4 节给出可直接复制给 Bot 的完整提示词；登录用户自助生成 Token 与「先拉 3 条」见 [Muse 零部署接入](./muse-quickstart.md)。
 
 ---
 
