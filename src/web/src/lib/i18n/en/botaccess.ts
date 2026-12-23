@@ -77,6 +77,6 @@ export const EN_BOTACCESS: Record<string, string> = {
   "   - 我没有公网 IP 时不要开入站监听，用出站长轮询；/api/push/ws 只认登录会话 Cookie，不能用 bot token 连。": "   - With no public IP, do not open an inbound listener; use outbound polling. /api/push/ws only accepts a login session cookie, not a bot token.",
   "4. 当前渠道": "4. Current channel",
   "   站点按下面模板 POST，模板可改；留空按渠道类型回落预置：": "   The site POSTs with the template below. It can be edited; when empty it falls back to the channel preset:",
-  "   校验密钥以 X-Radar-Secret 头发送；WxPusher 的 appToken 填校验密钥并在模板里用 {{secret}} 引用。": "   The verification secret is sent as the X-Radar-Secret header. For WxPusher, put appToken in the secret field and reference it as {{secret}} in the template.",
+  "   校验密钥以 X-Radar-Secret 头发送；WxPusher 的 appToken、PushMe 的 push_key 填校验密钥并在模板里用 {{secret}} 引用。": "   The verification secret is sent as the X-Radar-Secret header. For WxPusher, put appToken in the secret field and reference it as {{secret}} in the template; for PushMe, put push_key in the secret field and reference it as {{secret}}.",
   "现在请先帮我生成拿 token 和首次拉取的命令，再按我指定的渠道写好消费脚本。": "Now first give me the commands to get a token and do the first fetch, then write the consumer script for my channel.",
 };

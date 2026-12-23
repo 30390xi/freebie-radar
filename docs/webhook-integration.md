@@ -22,7 +22,7 @@
 | WxPusher | WxPusher 应用消息 | `{"appToken":"{{secret}}","content":"{{text}}","summary":"{{source}}","contentType":1,"topicIds":[],"uids":[]}` | `https://wxpusher.zjiecode.com/api/send/message` |
 | PushMe | PushMe Android 通知客户端 | `{"push_key":"{{secret}}","title":"{{source}}","content":"{{text}}","type":"text"}` | `https://push.i-i.me` |
 
-WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{secret}}` 会替换成它；该字段仍会照常发送 `X-Radar-Secret` 请求头），并在模板里补上 `topicIds` 或 `uids` 再保存。PushMe 同样把 App 里获取的 `push_key` 填进「校验密钥」字段，地址填 `https://push.i-i.me` 即可；PushMe 兼容企微/钉钉/飞书机器人 JSON 格式，支持 `text` / `markdown` 等 `type`，需要其他展示形式时直接改模板。Server酱 Turbo 版用的是表单编码，不在 JSON 通道内；要用 Server酱³ 的 JSON 接口。
+WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{secret}}` 会替换成它；该字段仍会照常发送 `X-Radar-Secret` 请求头），并在模板里补上 `topicIds` 或 `uids` 再保存。PushMe 同样把 App 里获取的 `push_key` 填进「校验密钥」字段，地址填 `https://push.i-i.me` 即可；PushMe 兼容企微/钉钉/飞书机器人 JSON 格式，支持 `text` / `markdown` 等 `type`，需要其他展示形式时直接改模板。Server酱 Turbo 版用的是表单编码，不在 JSON 通道内；要用 Server酱³ 的 JSON 接口。PushMe 在 `push_key` 错误或为空时仍返回 HTTP 200，只在响应体里写 `{"success":false,...}`；投递时对 PushMe 额外检查响应体，`success` 不为 `true` 即计为投递失败，失败原因（优先取响应体的 `message` / `msg` / `error` / `info`）会记进个人推送的最近一次失败原因。其余渠道仍只看 HTTP 状态码。
 
 ### 模板占位符与校验
 
@@ -69,7 +69,7 @@ WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{s
    - 我没有公网 IP 时不要开入站监听，用出站长轮询即可；/api/push/ws 只认登录会话 Cookie，不能用 bot token 连。
 
 4. 可选：如果我给了站点公网 Webhook 地址
-   在「个人推送 → Webhook」里选渠道类型（飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / 通用 JSON），站点会预填对应 payload 模板并直接 POST 该格式，我不用自己写转换；模板可改，留空按类型回落预置模板。校验密钥会以 X-Radar-Secret 头发送；WxPusher 的 appToken 填到校验密钥字段，并在模板里用 {{secret}} 引用、补上 topicIds 或 uids。
+   在「个人推送 → Webhook」里选渠道类型（飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / PushMe / 通用 JSON），站点会预填对应 payload 模板并直接 POST 该格式，我不用自己写转换；模板可改，留空按类型回落预置模板。校验密钥会以 X-Radar-Secret 头发送；WxPusher 的 appToken、PushMe 的 push_key 填到校验密钥字段，并在模板里用 {{secret}} 引用（WxPusher 还要补上 topicIds 或 uids）。
    通用 JSON 仍发 {"source":"freebie-radar","text":"...","sentAt":"<ISO>"}，兼容旧接收端。公开站禁止本机/内网/元数据地址与重定向，请填最终 HTTPS 地址。
 
 现在请先帮我生成拿 token 和首次拉取的命令，再按我指定的渠道写好消费脚本。

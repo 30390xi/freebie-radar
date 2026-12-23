@@ -76,7 +76,7 @@ export function buildBotAccessPrompt(baseUrl: string, channelType: WebhookChanne
     `   ${t(preset.label)} · ${t(preset.hint)}`,
     t("   站点按下面模板 POST，模板可改；留空按渠道类型回落预置："),
     `   ${preset.template}`,
-    t("   校验密钥以 X-Radar-Secret 头发送；WxPusher 的 appToken 填校验密钥并在模板里用 {{secret}} 引用。"),
+    t("   校验密钥以 X-Radar-Secret 头发送；WxPusher 的 appToken、PushMe 的 push_key 填校验密钥并在模板里用 {{secret}} 引用。"),
     "",
     t("现在请先帮我生成拿 token 和首次拉取的命令，再按我指定的渠道写好消费脚本。"),
   ].join("\n");

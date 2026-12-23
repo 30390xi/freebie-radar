@@ -51,6 +51,29 @@ export async function resolveWebhookTarget(url: URL, resolver = lookup, allowPri
   return addresses[0]!;
 }
 
+const WEBHOOK_RESPONSE_LIMIT = 64 * 1024;
+
+/**
+ * 模板渠道的响应体业务失败判定：PushMe 等接收端在凭据错误时仍返回 HTTP 200，
+ * 只在 JSON 体里写 success=false（或非 true）。只对已知渠道做这项检查，
+ * 其余渠道保持「2xx 即成功」的既有语义。返回 null 表示未发现业务失败。
+ */
+export function webhookResponseFailure(type: WebhookChannelType | undefined, body: string): string | null {
+  if (type !== "pushme" || !body.trim()) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (!("success" in record) || record.success === true) return null;
+  const detail = [record.message, record.msg, record.error, record.info].find(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  return `PushMe 返回业务失败（success=${JSON.stringify(record.success)}）${detail ? `：${detail.slice(0, 200)}` : ""}`;
+}
 /** DNS validated once, then pinned in the actual socket lookup; redirects are never followed. */
 export async function postWebhook(
   urlString: string,
@@ -80,6 +103,18 @@ export async function postWebhook(
       },
     }, (res) => {
       const status = res.statusCode ?? 0;
+      if (status >= 200 && status < 300 && options.type === "pushme") {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => { if (body.length < WEBHOOK_RESPONSE_LIMIT) body += chunk; });
+        res.on("end", () => {
+          const failure = webhookResponseFailure(options.type, body);
+          if (failure) reject(new Error(failure));
+          else resolve();
+        });
+        res.on("error", reject);
+        return;
+      }
       res.destroy();
       if (status >= 200 && status < 300) resolve();
       else reject(new Error(status >= 300 && status < 400 ? "Webhook 不允许重定向，请填写最终地址" : `Webhook 返回 ${status}`));

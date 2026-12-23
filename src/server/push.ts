@@ -87,7 +87,7 @@ export type PushSettings = {
   webhookUrl: string;
   /** 可选：随请求带 X-Radar-Secret 头，方便接收端校验来源 */
   webhookSecret: string;
-  /** 渠道类型：决定预置 payload 模板（飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / 通用 JSON） */
+  /** 渠道类型：决定预置 payload 模板（飞书 / 钉钉 / Slack / Bark / Discord / Server酱 / WxPusher / PushMe / 通用 JSON） */
   webhookType: WebhookChannelType;
   /** 自定义 payload 模板；留空按 webhookType 使用预置模板 */
   webhookTemplate: string;
