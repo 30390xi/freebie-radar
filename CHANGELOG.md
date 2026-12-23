@@ -1,4 +1,24 @@
 # 变更记录
+## v1.15.0 — 2026-12-23
+
+这一版把个人 Bot 从接入契约、配置页到个性化闭环一次打通：新增站点级 Bot 凭证与 `/api/bot/items` 机器可读接口、Web 端个人 Bot 接入配置页，并把加权分展示、独立曝光上报与手动分类微调接到网页与个人 Bot 两侧（v59–v61 三个真实迁移）；Webhook 推送新增渠道类型下拉与 payload 模板，同时收口未知 `/api/*` 的 404 JSON、HTTPS 判定改由 `TRUST_PROXY` 门控并整理安全响应头与 HTML 缓存。
+
+### 新增
+
+- **个人 Bot 专用接入契约（#107）**：新增站点级 Bot 凭证（`bot_tokens`，只存 sha256 摘要、不存明文，支持生成 / 列表 / 轮换 / 撤销，撤销只写 `revoked_at` 保留审计轨迹）与 `GET /api/bot/items`（12 字段投影，复用既有推送过滤，游标锚定本页实际返回项）；新增管理端凭证管理接口，`/api/push/ws` 仍只认会话鉴权，文档说明原因。
+- **个人 Bot 接入配置页（#110）**：管理区新增 `BotAccessPanel`，复用 `/api/admin/bot-tokens` 生成 / 列表 / 轮换 / 撤销凭证；渠道下拉复用 webhook 模板，接入提示词与 feed / WS 地址可一键复制；补齐 `en/botaccess.ts` 词典。
+- **个性化闭环：加权分展示、独立曝光与手动微调（#115）**：网页端列表 / 卡片 / 详情展示 `personalScore` / `personalMultiplier` 拆解，新增偏好画像与手动分类微调面板（倍率 0.70–1.30，综合钳制 0.65–1.35）、IntersectionObserver 视口曝光上报（sessionStorage 去重 + keepalive + 失败退避重试）；`GET /api/items?sort=score&personal=1` 与 `GET /api/items/:id?personal=1` 透出衍生分与诊断元数据（不污染 `items.score`）；新增 `/api/self|me/preferences`、`/api/self|me/exposures`；`/api/bot/items` 支持 `sort=score&offset` 稳定翻页与 `personal=1`，新增 `POST /api/bot/exposures`、`GET /api/bot/preferences`、`POST /api/bot/feedback` 与 `PATCH /api/admin/bot-tokens/:id` 用户绑定（含禁用 / 删号门禁与 `personalSuspended`）；自建站 `pickDaily` 接入个性化重排，retention 新增独立 `exposureDays`（默认 60 天）并在 OpsPanel 暴露配置项。
+- **Webhook 渠道类型下拉、payload 模板与个人 Bot 接入提示词（#108）**：推送配置新增渠道类型下拉与各渠道 payload 模板（`src/shared/webhook-templates.ts`），配套 `docs/webhook-integration.md` 与个人 Bot 接入提示词。
+
+### 修复
+
+- **未知 `/api/*` 404 收口、`TRUST_PROXY` 门控 HTTPS 判定与安全响应头整理（#98）**：`registerApi` 末尾对未知 `/api/*` 返回 404 JSON，不再落入 SPA 兜底返回 200 HTML；`isSecureRequest()` 抽取至 `security.ts` 并由 `TRUST_PROXY` 门控（取最右可信反代协议），`auth.ts` 复用避免无条件信任伪造 `X-Forwarded-Proto`；`secureHeaders` 关闭冲突的默认 `X-Frame-Options: SAMEORIGIN` 与过时 IE / Flash 头，仅 HTTPS 下发 1 年 HSTS 并补 `Permissions-Policy`；`index.html` 改 `Cache-Control: no-cache, must-revalidate` 保留 BFCache，清理重复启动重整日志。
+- **文档死链修复（#111）**：修复 `docs/webhook-integration.md` 死链，个人 Bot 接入契约改指 `docs/bot-integration.md` 页内第 2 节锚点。
+
+### 其他 / 内部改动
+
+- **数据库迁移 v59–v61（#107、#115）**：`user_version` **58 → 61**（v59 `bot_tokens` 表；v60 `user_exposures` 表、`user_preference_overrides` 表与 `bot_tokens.user_id` 列；v61 删号级联清理触发器 `cleanup_user_personalize_on_delete`），均幂等可重放并纳入启动自愈清单，部署时随镜像迁移。
+- **回归测试与文档**：新增 / 补齐 `tests/http-security-hygiene.test.ts`、`tests/bot-integration.test.ts`、`tests/bot-access.test.ts`、`tests/webhook-templates.test.ts`、`tests/personalize-connect.test.ts`、`tests/migration-safety.test.ts` 等测试；`docs/bot-integration.md`、`docs/webhook-integration.md` 与 i18n 文案同步更新。
 
 ## v1.14.1 — 2026-12-20
 
