@@ -121,6 +121,9 @@ export function listBotItems(query: BotItemsQuery = {}): BotItemsResult {
   const sort = query.sort === "score" ? "score" : "id";
   const offset = sort === "score" ? Math.min(Math.max(Math.floor(Number(query.offset) || 0), 0), 500) : 0;
   const wantPersonal = query.personal === true;
+  // 候选池上限固定 500 行（取舍见 docs/bot-integration.md）：屏蔽词 / 推送筛选 / 去重 / 个性化重排
+  // 必须复用推送引擎的同一批 JS 函数，无法下推 SQL；500 行把单次请求的扫描成本钉在常数级，
+  // 对日报选条（limit ≤ 100）足够，更早的历史条目走 sort=id + after 游标。
   const scanLimit = sort === "score" ? 500 : Math.min(Math.max(limit * 4, 100), 500);
   const where = ["status = 'active'", "deleted_at IS NULL"];
   const params: SqlValue[] = [];

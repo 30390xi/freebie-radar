@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { PreferenceProfileReason } from "../src/server/personalize.ts";
 import { after, before, beforeEach, test } from "node:test";
 import { Hono } from "hono";
 
@@ -32,6 +33,7 @@ const {
   COMBINED_MAX_MULTIPLIER,
   COMBINED_MIN_MULTIPLIER,
   loadManualOverrides,
+  parseExposureEntries,
   MANUAL_MAX_MULTIPLIER,
   MANUAL_MIN_MULTIPLIER,
   recordUserExposure,
@@ -846,4 +848,103 @@ test("自审回归：Bot feedback 拒绝布尔 itemId、restore 同步正则屏�
   assert.equal(restoreRes.status, 200);
   const blocked = db.get<{ item_id: number }>("SELECT item_id FROM blocked_items WHERE item_id = ?", itemId);
   assert.ok(blocked, "Bot restore 恢复条目为 active 后必须同步正则屏蔽缓存 blocked_items");
+});
+
+/* ---------------- 7. PR #115 follow-up：曝光缓存失效、窗口快照与 Bot 契约口径 ---------------- */
+
+test("followup：曝光写入不改变 dbRevision（不打穿公开读缓存），其它主库写入仍正常抬高 revision", () => {
+  const { userId } = makeUser("cache-user");
+  const ids = Array.from({ length: 24 }, () => insertItem({ category: "ai", score: 85 }));
+  const revBefore = db.dbRevision();
+  const rec = recordUserExposure(userId, "web", ids);
+  assert.equal(rec.recorded, 24);
+  assert.equal(db.dbRevision(), revBefore, "曝光写入不得抬高公开读缓存依赖的 dbRevision");
+
+  const other = insertItem({ category: "game", score: 80 });
+  assert.notEqual(db.dbRevision(), revBefore, "其它主库写入必须仍然让 dbRevision 变化");
+  db.run("DELETE FROM items WHERE id = ?", other);
+});
+
+test("followup：曝光写入后本人画像缓存立即失效（新曝光立刻计入，不等 60s TTL）", () => {
+  const { userId } = makeUser("cache-refresh");
+  const first = Array.from({ length: 10 }, () => insertItem({ category: "ai", score: 85 }));
+  const second = Array.from({ length: 10 }, () => insertItem({ category: "game", score: 80 }));
+  recordUserExposure(userId, "web", first);
+  const before = buildPreferenceProfile(userId, Date.now(), false);
+  assert.equal(before.meta.exposureCount, 10);
+  recordUserExposure(userId, "web", second);
+  const after = buildPreferenceProfile(userId, Date.now(), false);
+  assert.equal(after.meta.exposureCount, 20, "新曝光写入后本人画像缓存必须被清，立即计入 20 条");
+});
+
+test("followup：itemDays<60 时 60 天曝光窗口不依赖 items 在库（快照特征保持计数与分类偏好）", () => {
+  const { userId } = makeUser("snapshot-window");
+  const aiIds = Array.from({ length: 12 }, () => insertItem({ category: "ai", score: 85 }));
+  const gameIds = Array.from({ length: 12 }, () => insertItem({ category: "game", score: 90 }));
+  recordUserExposure(userId, "bot_daily", [...aiIds, ...gameIds]);
+  const now = new Date().toISOString();
+  for (const id of aiIds.slice(0, 6)) {
+    db.run(
+      "INSERT INTO user_item_states (user_id, item_id, starred, starred_at, updated_at) VALUES (?, ?, 1, ?, ?)",
+      userId,
+      id,
+      now,
+      now,
+    );
+  }
+  // 模拟 retention.itemDays < 60：删掉 12 条 game 与 6 条无行为的 ai 条目（user_item_states 随之级联删除）
+  for (const id of [...aiIds.slice(6), ...gameIds]) db.run("DELETE FROM items WHERE id = ?", id);
+  clearPersonalizeCache();
+
+  const profile = buildPreferenceProfile(userId, Date.now(), false);
+  assert.equal(profile.meta.exposureCount, 24, "曝光窗口应保持 60 天内 24 条，不因条目被清理缩水");
+  assert.equal(profile.bayesianActive, true);
+  assert.ok((profile.categoryMultipliers.get("ai") ?? 1) > 1);
+  assert.ok((profile.categoryMultipliers.get("game") ?? 1) < 1, "被清理条目的分类偏好仍由曝光快照保留");
+});
+
+test("followup：parseExposureEntries 兼容旧数字数组与对象快照，非法分类快照降级为无快照", () => {
+  const legacy = parseExposureEntries("[7, 8, 7, 9]");
+  assert.deepEqual(legacy.map((e) => e.itemId), [7, 8, 9]);
+  assert.ok(legacy.every((e) => e.feature === null));
+
+  const snapshot = parseExposureEntries(
+    JSON.stringify([
+      { id: 11, category: "ai", kind: "freebie", obtain: "free", source_id: "epic-free" },
+      { id: 12, category: "not_a_real_category", kind: "freebie" },
+    ]),
+  );
+  assert.equal(snapshot.length, 2);
+  assert.deepEqual(snapshot[0]!.feature, {
+    id: 11,
+    category: "ai",
+    kind: "freebie",
+    obtain: "free",
+    source_id: "epic-free",
+  });
+  assert.equal(snapshot[1]!.feature, null, "不在词表内的分类快照不得被信任");
+});
+
+test("followup：Bot 未绑定响应 reason 属于 PreferenceProfileReason（unbound）", () => {
+  const reason = "unbound" satisfies PreferenceProfileReason;
+  assert.equal(reason, "unbound");
+});
+
+test("followup：bot items sort=score 候选池固定 500 行，offset 夹紧到 500 后返回空页", async () => {
+  const bot = createBotToken("pool-bot");
+  const auth = { authorization: `Bearer ${bot.token}` };
+  // 510 条高分条目（标题互异，避免 dedupeByTitle 折叠）
+  for (let i = 0; i < 510; i += 1) insertItem({ category: "game", score: 85, title: `PoolItem${i}X Unique` });
+  const res = await app.request("/api/bot/items?sort=score&limit=10&offset=500", { headers: auth });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { items: unknown[]; next_offset: number | null; has_more: boolean };
+  assert.deepEqual(body.items, []);
+  assert.equal(body.next_offset, null);
+  assert.equal(body.has_more, false);
+
+  // 候选池内仍可翻到最后一页（第 500 条所在页），证明上限是 500 行而不是提前截断
+  const lastPage = await app.request("/api/bot/items?sort=score&limit=10&offset=490", { headers: auth });
+  const lastBody = (await lastPage.json()) as { items: unknown[]; next_offset: number | null };
+  assert.equal(lastBody.items.length, 10);
+  assert.equal(lastBody.next_offset, null, "候选池只有 500 行，490+10 已到末尾");
 });

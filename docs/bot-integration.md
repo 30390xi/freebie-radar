@@ -62,6 +62,9 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 | `since` | ISO 时间 | 无 | 只返回 `COALESCE(published_at, first_seen_at) >= since` 的条目，**增量拉取用这个** |
 | `after` | number | 无 | 仅 `sort=id` 可用：只返回 `id < after` 的条目，按 id 倒序**翻历史**用；可与 `since` 叠加（`sort=score` 下传 `after` 返回 400） |
 | `offset` | number | 0 | 仅 `sort=score` 可用：候选池偏移量（0–500），配合 `next_offset` 稳定翻页（`sort=id` 下传 `offset` 返回 400） |
+
+> **候选池上限（`sort=score`）**：先按 `score DESC, id DESC` 取评分最高的前 **500** 行，再在 JS 里复用推送口径做屏蔽词 / 筛选 / 去重 / 个性化重排，最后按 `offset` 切片；`offset` 夹紧在 0–500，超过候选池后返回空数组且 `next_offset: null`。
+> 取舍：这些过滤与重排必须复用推送引擎的同一批函数，无法下推到 SQL，500 行上限把单次请求的扫描成本钉在常数级；日报/推送选条（`limit ≤ 100`）已够用，需要更早的历史条目请走 `sort=id` + `after` 游标增量拉取（其 SQL 扫描上限同样是 500 行 = `min(max(limit*4, 100), 500)`，被过滤的行不占 `limit`）。
 | `sort` | `id` \| `score` | `id` | `id` 用于游标增量拉取；`score` 按评分降序召回，适合日报选条 |
 | `personal` | `0` \| `1` | `0` | 传 `1` 时附带 `personal_score` / `personal_multiplier` 与顶层 `personal_active`（不改原始 `score`）；配合 `sort=score` 会按雷达个性化重排 |
 
@@ -130,13 +133,48 @@ curl -X POST 'https://your-host/api/bot/exposures' \
   -d '{"kind":"daily","itemIds":[101,102,103]}'
 ```
 
-- 鉴权：`Authorization: Bearer <bot token>`；
-- `kind`：`"daily"` / `"instant"` / `"bot"`（可选，默认 `"bot"`）；
-- `itemIds`（兼容 `item_ids`）：非空正整数数组，单次最多 200 条。
+- 鉴权：`Authorization: Bearer <bot token>`；绑定用户的禁用/删除与 `personalSuspended` 维护暂停期同样会拦截（403）；
+- `itemIds`（兼容 `item_ids`）：非空正整数数组，单次最多 200 条（超过直接 400；非整数/非正数条目会被过滤，过滤后为空返回 400）；
+- 来源字段：`source` 优先、`kind` 兼容（两者同义，传其一即可）；缺省为 `"bot"`，可选值：
+  - `"web"` → 网页浏览曝光；
+  - `"daily"` / `"bot_daily"` → 日报曝光；
+  - `"instant"` / `"bot_instant"` → 即时推送曝光；
+  - `"batch"` / `"bot"` → 批量 / 通用 Bot 曝光；
+  - 其它值返回 400（`不支持的曝光来源：…`），不会静默回落；
+- 响应：`{ "ok": true, "recorded": 2, "skipped": 0, "userId": 1 }`；`recorded` 是真实在库且可见的条数，`skipped` 是被过滤的条数。写入 `user_exposures` 时会快照条目的分类 / 形态 / 获取方式 / 来源，60 天曝光窗口不依赖条目是否仍在库（`itemDays` 调短后口径不变）。
 
 ### `GET /api/bot/preferences`（查询偏好画像）
 
 返回当前 Bot 绑定用户的个性化激活状态、近 60 天曝光与互动进度、自动倍率、手动分类微调与来源门控。
+
+公开站未绑定用户的 Bot 凭证调用时返回 200 与固定结构（`reason: "unbound"`，与画像计算的 `ok` / `manual_only` / `cold_start` / `no_activity` / `no_spread` 并列；`PreferenceProfileReason` 类型已包含 `"unbound"`）：
+
+```json
+{
+  "bound": false,
+  "userId": null,
+  "active": false,
+  "bayesianActive": false,
+  "reason": "unbound",
+  "exposureCount": 0,
+  "minExposures": 20,
+  "totalActivity": 0,
+  "minActivity": 0.5,
+  "bounds": {
+    "autoMin": 0.85,
+    "autoMax": 1.15,
+    "manualMin": 0.7,
+    "manualMax": 1.3,
+    "combinedMin": 0.65,
+    "combinedMax": 1.35
+  },
+  "categories": [],
+  "manualOverrides": {},
+  "sourceClusterGates": []
+}
+```
+
+已绑定用户返回 `{ "bound": true, "userId": <id>, ...画像字段 }`（与网页 `GET /api/me/preferences` 同一结构）。
 
 ### `POST /api/bot/feedback`（同步聊天内反馈）
 

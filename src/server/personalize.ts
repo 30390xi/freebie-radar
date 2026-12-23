@@ -1,4 +1,4 @@
-import { all, dbRevision, run, tx } from "./db.ts";
+import { all, dbRevision, excludeWritesFromRevision, run, totalChanges, tx } from "./db.ts";
 import { CATEGORY_SET } from "../shared/taxonomy.ts";
 import { clusterOfCategory } from "./rank/clusters.ts";
 
@@ -170,11 +170,29 @@ export function behaviorWeight(state: {
   return 0;
 }
 
+type ExposureEntry = { itemId: number; feature: ItemFeatureRow | null };
+
+/** 读取一条曝光快照的条目特征；分类必须是词表内的合法值，否则视为无快照（防直写脏快照）。 */
+function snapshotFeatureOf(value: Record<string, unknown>, id: number): ItemFeatureRow | null {
+  if (typeof value.category !== "string" || !CATEGORY_SET.has(value.category)) return null;
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    id,
+    category: value.category,
+    kind: str(value.kind),
+    obtain: str(value.obtain),
+    source_id: str(value.source_id),
+  };
+}
+
 /**
- * 解析一次推送/日报的 item_ids。
- * 同一次记录里的重复条目保留首次出现的位置，避免位置权重被重复计算。
+ * 解析一次曝光记录的条目（兼容旧数字数组与带特征快照的对象数组）。
+ *
+ * `user_exposures` 新行写 `[{id, category, kind, obtain, source_id}]` 快照，让 60 天曝光窗口
+ * 不再依赖 items 在库（itemDays 调短、条目被 retention 清理后曝光与分类偏好仍完整计入）；
+ * digests / push_log / user_push_logs 的历史格式仍是数字数组，读侧按 items 在库补齐特征。
  */
-export function parseExposureIds(raw: string): number[] {
+export function parseExposureEntries(raw: string): ExposureEntry[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -183,17 +201,28 @@ export function parseExposureIds(raw: string): number[] {
   }
   if (!Array.isArray(parsed)) return [];
   const seen = new Set<number>();
-  const ids: number[] = [];
+  const entries: ExposureEntry[] = [];
   for (const value of parsed) {
-    const id = typeof value === "number" ? value : Number(value);
+    const isObj = typeof value === "object" && value !== null && !Array.isArray(value);
+    const rawId = isObj ? (value as Record<string, unknown>).id : value;
+    const id = typeof rawId === "number" ? rawId : Number(rawId);
     if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue;
     seen.add(id);
-    ids.push(id);
+    entries.push({
+      itemId: id,
+      feature: isObj ? snapshotFeatureOf(value as Record<string, unknown>, id) : null,
+    });
   }
-  return ids;
+  return entries;
 }
 
-export type PreferenceProfileReason = "ok" | "manual_only" | "cold_start" | "no_activity" | "no_spread";
+/** 解析一次推送/日报的 item_ids（只取条目 ID；快照特征用 parseExposureEntries）。 */
+export function parseExposureIds(raw: string): number[] {
+  return parseExposureEntries(raw).map((entry) => entry.itemId);
+}
+
+/** "unbound" 只用于 GET /api/bot/preferences 的未绑定 Bot 响应，不会由画像计算产出。 */
+export type PreferenceProfileReason = "ok" | "manual_only" | "cold_start" | "no_activity" | "no_spread" | "unbound";
 
 export type PreferenceProfileMeta = {
   /** 近 60 天去重曝光条目数 */
@@ -389,26 +418,37 @@ export function recordUserExposure(
   const visibilitySql = opts.activeOnly
     ? "status = 'active'"
     : "(status = 'active' OR (status = 'ignored' AND ignored_by IS NOT 'ai'))";
-  const existing = new Set<number>();
+  const existing = new Map<number, ItemFeatureRow>();
   for (const chunk of chunks(clean)) {
-    const rows = all<{ id: number }>(
-      `SELECT id FROM items WHERE deleted_at IS NULL AND ${visibilitySql} AND id IN (${chunk.map(() => "?").join(",")})`,
+    const rows = all<ItemFeatureRow>(
+      `SELECT id, category, kind, obtain, source_id FROM items WHERE deleted_at IS NULL AND ${visibilitySql} AND id IN (${chunk.map(() => "?").join(",")})`,
       ...chunk,
     );
-    for (const r of rows) existing.add(r.id);
+    for (const r of rows) existing.set(r.id, r);
   }
   const valid = clean.filter((id) => existing.has(id));
   const skipped = clean.length - valid.length;
   if (!valid.length) return { recorded: 0, skipped };
 
+  // 快照条目特征（分类/形态/获取方式/来源）：60 天曝光窗口从此不依赖 items 在库，
+  // itemDays 调短、条目被 retention 清理后，曝光计数与分类偏好仍按原口径计算。
+  const snapshot = valid.map((id) => {
+    const row = existing.get(id)!;
+    return { id, category: row.category, kind: row.kind, obtain: row.obtain, source_id: row.source_id };
+  });
+  const beforeChanges = totalChanges();
   run(
     "INSERT INTO user_exposures (user_id, source, item_ids, count, created_at) VALUES (?, ?, ?, ?, ?)",
     userId,
     safeSource,
-    JSON.stringify(valid),
+    JSON.stringify(snapshot),
     valid.length,
     createdAt,
   );
+  // 曝光是高频个人写入：从 dbRevision() 中扣除本次写入，避免匿名公开读缓存（/api/items 等按
+  // dbRevision 失效）被每一次曝光上报整表打穿；只清该用户的偏好缓存让新曝光对本人立即可见。
+  excludeWritesFromRevision(Math.max(0, totalChanges() - beforeChanges));
+  clearPersonalizeCacheForUser(userId);
   return { recorded: valid.length, skipped };
 }
 
@@ -511,6 +551,18 @@ function gateMapKey(sourceId: string, cluster: string): string {
 /** 测试与排查用：正常请求靠 dbRevision + TTL 自动失效。 */
 export function clearPersonalizeCache(): void {
   cache.clear();
+}
+
+/** 只清某个用户的偏好缓存（曝光写入被排除出 dbRevision 后，靠它让新曝光对本人立即可见）。 */
+function clearPersonalizeCacheForUser(userId: number): void {
+  for (const key of [...cache.keys()]) {
+    try {
+      const parsed = JSON.parse(key) as [number, boolean];
+      if (Array.isArray(parsed) && parsed[0] === userId) cache.delete(key);
+    } catch {
+      cache.delete(key);
+    }
+  }
 }
 
 /**
@@ -672,26 +724,42 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
 
   // 按条目去重曝光：同一条目同时进入 instant + daily 等多次推送时，用户行为表仅存 1 份状态，
   // 若逐条重复累加会把单次行为放大成 2×/3×；同日优先保留批长更大的记录（如日报位置分布），跨日保留较新记录（logs 已倒序）。
-  const exposureByItem = new Map<number, { itemId: number; wPos: number; dExp: number; day: string; batchSize: number }>();
+  const exposureByItem = new Map<
+    number,
+    { itemId: number; wPos: number; dExp: number; day: string; batchSize: number; feature: ItemFeatureRow | null }
+  >();
   for (const log of logs) {
-    const ids = parseExposureIds(log.item_ids);
-    if (!ids.length) continue;
+    const entries = parseExposureEntries(log.item_ids);
+    if (!entries.length) continue;
     const at = Date.parse(log.created_at);
     const dExp = timeDecay(Number.isFinite(at) ? (now - at) / DAY_MS : 0);
     const day = (log.created_at || "").slice(0, 10) || "unknown";
-    const batchSize = ids.length;
-    ids.forEach((itemId, position) => {
-      const existing = exposureByItem.get(itemId);
+    const batchSize = entries.length;
+    entries.forEach((entry, position) => {
+      const existing = exposureByItem.get(entry.itemId);
       if (!existing || (existing.day === day && batchSize > existing.batchSize)) {
-        exposureByItem.set(itemId, { itemId, wPos: positionWeight(position, batchSize), dExp, day, batchSize });
+        exposureByItem.set(entry.itemId, {
+          itemId: entry.itemId,
+          wPos: positionWeight(position, batchSize),
+          dExp,
+          day,
+          batchSize,
+          // 同一条目跨日志合并时保留已有的特征快照（user_exposures 快照优先于旧数字数组）
+          feature: entry.feature ?? existing?.feature ?? null,
+        });
+      } else if (entry.feature && !existing.feature) {
+        existing.feature = entry.feature;
       }
     });
   }
-  // 先核对条目在 items 中仍然真实存在且带有效分类，再判 20 条去重曝光冷启动门槛：
-  // 防止不存在的伪造 ID 或已被 retention 清理掉的历史 ID 虚增 exposureCount、击穿冷启动保护。
+  // 曝光特征优先用 user_exposures 写入时的快照（60 天窗口不依赖 items 在库，itemDays 调短后
+  // 曝光计数与分类偏好仍一致）；digests / push_log / user_push_logs 的数字数组没有快照，
+  // 仍要求 items 在库且带有效分类，挡住不存在/已清理的历史 ID 击穿 20 条冷启动门槛。
   const rawIds = [...exposureByItem.keys()];
-  const features = loadItemFeatures(rawIds);
-  const exposures = [...exposureByItem.values()].filter((e) => Boolean(features.get(e.itemId)?.category));
+  const features = loadItemFeatures(rawIds.filter((id) => !exposureByItem.get(id)?.feature));
+  const featureOf = (exposure: { itemId: number; feature: ItemFeatureRow | null }) =>
+    exposure.feature ?? features.get(exposure.itemId) ?? null;
+  const exposures = [...exposureByItem.values()].filter((e) => Boolean(featureOf(e)?.category));
   const exposureCount = exposures.length;
   if (exposureCount < MIN_EXPOSURE_ITEMS) {
     // 冷启动阶段仍统计已曝光条目的真实有效互动权重，避免面板与 /prefs 误显示 0.00 / 0.5
@@ -721,7 +789,7 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
   let totalExp = 0;
 
   for (const exposure of exposures) {
-    const feat = features.get(exposure.itemId);
+    const feat = featureOf(exposure);
     if (!feat?.category) continue;
     const cluster = clusterOfCategory(feat.category)!;
     const ev = behaviors.get(exposure.itemId);

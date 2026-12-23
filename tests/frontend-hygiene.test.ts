@@ -291,6 +291,7 @@ test("PushPanel：numericFieldOnBlur 空值/非法输入返回 null，不把 Num
 });
 
 let harnessUrl = "";
+let appHarnessUrl = "";
 let browser: import("playwright").Browser | null = null;
 let viteServer: import("vite").ViteDevServer | null = null;
 let viteCacheDir = "";
@@ -347,6 +348,7 @@ describe("推送面板组件行为（真实浏览器）", () => {
     });
     await viteServer.listen();
     harnessUrl = `http://127.0.0.1:${port}/tests/fixtures/push-panel-harness.html`;
+    appHarnessUrl = `http://127.0.0.1:${port}/tests/fixtures/app-exposure-harness.html`;
     browser = await launchBrowser();
   });
 
@@ -431,6 +433,241 @@ describe("推送面板组件行为（真实浏览器）", () => {
       } finally {
         await page.close();
       }
+    }
+  });
+  // ---- 整页 App 的曝光上报（真实 Chrome，stub /api/me/preferences 与 /api/me/exposures） ----
+
+  const appBootstrap = {
+    siteMode: "public",
+    loginEnabled: true,
+    registrationMode: "open",
+    suspendUserSessionsOnClose: false,
+    minTrustLevel: 0,
+    oauthConfigured: false,
+    githubConfigured: false,
+    devMockEnabled: false,
+    adminConfigured: false,
+    adminLocked: false,
+    isAdmin: false,
+    user: {
+      id: 1,
+      linuxdoId: null,
+      username: "tester",
+      name: "tester",
+      avatarUrl: null,
+      trustLevel: 0,
+      rssToken: "rss-harness",
+      disabled: false,
+    },
+    onboarding: { enabled: false, title: "", content: "", showGuideCards: false, version: 1 },
+    features: { rss: true, userPush: true },
+    guestHiddenCategories: [],
+  };
+
+  function appItem(id: number) {
+    const ts = new Date().toISOString();
+    return {
+      id,
+      source_id: "epic-free",
+      external_id: `ext-${id}`,
+      url: `https://example.com/${id}`,
+      title: `Exposure Harness Item ${id}`,
+      summary: "summary",
+      author: null,
+      category: "game",
+      kind: "freebie",
+      ai_quality: 80,
+      image_url: null,
+      tags: [],
+      codes: [],
+      content: null,
+      price: 0,
+      is_free: 1,
+      obtain: "free",
+      matched: [],
+      score: 85,
+      expires_at: null,
+      published_at: ts,
+      pushed_at: null,
+      read_at: null,
+      opened_at: null,
+      read: false,
+      opened: false,
+      status: "active",
+      starred: false,
+      liked: false,
+      ai: null,
+      first_seen_at: ts,
+      last_seen_at: ts,
+    };
+  }
+
+  const appStats = {
+    totals: {
+      total: 2,
+      active: 2,
+      starred: 0,
+      expired: 0,
+      withCodes: 0,
+      unread: 2,
+      last24h: 2,
+      blockRules: 0,
+      aiKept: 2,
+      aiRejected: 0,
+      cleanFree: 2,
+    },
+    byCategory: [],
+    bySource: [],
+    features: { ai: false, push: false, pushChannel: "none" },
+  };
+
+  const prefSnapshot = {
+    active: false,
+    bayesianActive: false,
+    reason: "cold_start",
+    exposureCount: 12,
+    minExposures: 20,
+    totalActivity: 1.2,
+    minActivity: 0.5,
+    bounds: { autoMin: 0.85, autoMax: 1.15, manualMin: 0.7, manualMax: 1.3, combinedMin: 0.65, combinedMax: 1.35 },
+    categories: [],
+    manualOverrides: {},
+    sourceClusterGates: [],
+  };
+
+  async function stubAppApi(
+    page: import("playwright").Page,
+    options: {
+      items: ReturnType<typeof appItem>[];
+      onExposure: (
+        body: { itemIds: number[]; source?: string },
+        attempt: number,
+      ) => Promise<{ status: number; body: unknown }> | { status: number; body: unknown };
+    },
+  ) {
+    const { DEFAULT_CHANNELS } = (await tsImport("../src/shared/channels.ts?b8=appharness", import.meta.url)) as typeof import("../src/shared/channels.ts");
+    let attempt = 0;
+    await page.route("**/api/**", async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+      if (path === "/api/auth/check") return json({ protected: false, isAdmin: false, adminHostAllowed: true });
+      if (path === "/api/site/bootstrap") return json(appBootstrap);
+      if (path === "/api/taxonomy")
+        return json({
+          categories: [],
+          groups: [],
+          channels: DEFAULT_CHANNELS,
+          defaultChannels: DEFAULT_CHANNELS,
+          channelsVersion: 0,
+          channelsError: null,
+          kinds: [],
+          obtains: [],
+        });
+      if (path === "/api/items")
+        return json({
+          total: options.items.length,
+          items: options.items,
+          personal: { active: false, reason: "cold_start", exposureCount: 12, minExposures: 20 },
+        });
+      if (path === "/api/stats") return json(appStats);
+      if (path === "/api/sources") return json({ sources: [] });
+      if (path === "/api/digests") return json({ digests: [] });
+      if (path === "/api/me/preferences") return json(prefSnapshot);
+      if (path === "/api/me/exposures" && req.method() === "POST") {
+        attempt += 1;
+        const body = (req.postDataJSON() ?? {}) as { itemIds: number[]; source?: string };
+        const out = await options.onExposure(body, attempt);
+        return json(out.body, out.status);
+      }
+      // 未显式 stub 的接口（如 /api/me/push）返回 404，让 useApi 落到 error/null 而不是半截对象
+      return json({ error: "not found" }, 404);
+    });
+  }
+
+  test("App 曝光上报（真实 Chrome）：视口进入后 POST /api/me/exposures，偏好面板读取 /api/me/preferences stub", async () => {
+    assert.ok(browser, "浏览器未启动");
+    const page = await newHarnessPage(browser);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const posts: Array<{ itemIds: number[]; source?: string }> = [];
+    try {
+      await stubAppApi(page, {
+        items: [appItem(101), appItem(102)],
+        onExposure: (body) => {
+          posts.push(body);
+          return { status: 200, body: { ok: true, recorded: body.itemIds.length, skipped: 0 } };
+        },
+      });
+      await page.goto(appHarnessUrl);
+      await page.locator("[data-item-id]").first().waitFor({ timeout: 30_000 });
+      const deadline = Date.now() + 12_000;
+      while (!posts.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(posts.length > 0, "视口曝光应在 1.5s 防抖后 POST /api/me/exposures");
+      assert.equal(posts[0]!.source, "web");
+      assert.ok(
+        posts[0]!.itemIds.includes(101) && posts[0]!.itemIds.includes(102),
+        `曝光 itemIds 应包含视口内条目，实际 ${JSON.stringify(posts[0])}`,
+      );
+
+      // 打开偏好面板：触发 GET /api/me/preferences（stub），面板渲染 stub 的 exposureCount=12 / 20
+      await page.getByLabel("更多操作").click();
+      await page.getByRole("button", { name: "偏好画像与权重微调" }).click();
+      const dialog = page.getByRole("dialog", { name: "个性化偏好与权重微调" });
+      await dialog.waitFor({ timeout: 10_000 });
+      await dialog.getByText("/ 20").waitFor({ timeout: 10_000 });
+      const text = await dialog.innerText();
+      assert.ok(text.includes("12"), `偏好面板应渲染 stub 的 exposureCount=12，实际：${text.slice(0, 200)}`);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("App 曝光上报（真实 Chrome）：effect 重跑时在途请求失败不得让 batch 滞留在 inFlight", async () => {
+    assert.ok(browser, "浏览器未启动");
+    const page = await newHarnessPage(browser);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const posts: Array<{ itemIds: number[]; source?: string; attempt: number }> = [];
+    let firstStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let secondResolved!: () => void;
+    const secondPostPromise = new Promise<void>((resolve) => {
+      secondResolved = resolve;
+    });
+    try {
+      await stubAppApi(page, {
+        items: [appItem(201), appItem(202)],
+        onExposure: async (body, attempt) => {
+          posts.push({ ...body, attempt });
+          if (attempt === 1) {
+            firstStarted();
+            await new Promise((r) => setTimeout(r, 1500));
+            return { status: 500, body: { error: "temporary" } };
+          }
+          secondResolved();
+          return { status: 200, body: { ok: true, recorded: body.itemIds.length, skipped: 0 } };
+        },
+      });
+      await page.goto(appHarnessUrl);
+      await page.locator("[data-item-id]").first().waitFor({ timeout: 30_000 });
+      await firstStartedPromise;
+      // 触发曝光 effect 重跑（deps 含 viewMode）：旧 effect 被 disposed；在途请求 1.5s 后 500，
+      // 未确认的 batch 必须回填 pending 并由新 effect 重发（修复前会滞留在 inFlight 里永不重发）。
+      await page.locator("button[data-view='grid2']").click();
+      await Promise.race([
+        secondPostPromise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("旧 effect 在途失败后未重发（batch 滞留在 inFlight）")), 12_000),
+        ),
+      ]);
+      const retry = posts.find((p) => p.attempt === 2);
+      assert.ok(retry, `应发出第二次上报，实际 ${JSON.stringify(posts)}`);
+      assert.equal(retry.source, "web");
+      assert.ok(retry.itemIds.includes(201), `重发 batch 应包含原曝光条目，实际 ${JSON.stringify(retry)}`);
+    } finally {
+      await page.close();
     }
   });
 });

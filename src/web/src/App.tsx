@@ -902,6 +902,8 @@ export function App() {
   const reportedExposuresRef = useRef<Set<number>>(new Set());
   const pendingExposuresRef = useRef<Set<number>>(new Set());
   const inFlightExposuresRef = useRef<Set<number>>(new Set());
+  /** 当前活跃曝光 effect 的补发调度器：旧 effect 在途请求收尾时用它把 pending 交给新 effect。 */
+  const exposureFlushRef = useRef<(() => void) | null>(null);
   const exposureStorageKey = useMemo(() => {
     const day = new Date().toISOString().slice(0, 10);
     return `radar_exposures_v1:${identityScope}:${day}`;
@@ -931,7 +933,6 @@ export function App() {
 
     let disposed = false;
     let timer: number | null = null;
-    let inFlight = false;
     let retryCount = 0;
     const targetReported = reportedExposuresRef.current;
     const targetPending = pendingExposuresRef.current;
@@ -951,18 +952,24 @@ export function App() {
       if (disposed || timer !== null) return;
       timer = window.setTimeout(() => flush(false), delayMs);
     };
+    // 旧 effect 的在途请求返回时可能把未确认的 batch 放回 pending，此时新 effect 已挂载但当时队列为空没排期；
+    // 用这个 ref 把调度交还给当前活跃 effect，避免 batch 滞留在 inFlight 里永不重发。
+    const kick = () => {
+      if (!disposed && targetPending.size > 0 && targetInFlight.size === 0) scheduleFlush(0);
+    };
+    exposureFlushRef.current = kick;
     const flush = (keepalive = false) => {
       if (timer !== null) {
         window.clearTimeout(timer);
         timer = null;
       }
-      if (inFlight || targetPending.size === 0) return;
+      if (targetInFlight.size > 0 || targetPending.size === 0) return;
       const batch = [...targetPending].slice(0, 200);
       for (const id of batch) {
         targetPending.delete(id);
         targetInFlight.add(id);
       }
-      inFlight = true;
+      let succeeded = false;
       let shouldRetry = false;
       void fetch(exposuresUrl, {
         method: "POST",
@@ -973,23 +980,30 @@ export function App() {
         .then((res) => {
           if (reportedExposuresRef.current !== targetReported) return;
           if (res.ok) {
+            succeeded = true;
             retryCount = 0;
             for (const id of batch) targetReported.add(id);
             persistReported();
           } else if (res.status >= 500 || res.status === 429) {
             shouldRetry = true;
-            for (const id of batch) if (targetPending.size < 200) targetPending.add(id);
           }
         })
         .catch(() => {
           if (reportedExposuresRef.current !== targetReported) return;
           shouldRetry = true;
-          for (const id of batch) if (targetPending.size < 200) targetPending.add(id);
         })
         .finally(() => {
-          inFlight = false;
           for (const id of batch) targetInFlight.delete(id);
-          if (disposed || reportedExposuresRef.current !== targetReported || targetPending.size === 0) return;
+          if (reportedExposuresRef.current !== targetReported) return;
+          if (!succeeded && shouldRetry) {
+            for (const id of batch) if (!targetReported.has(id) && targetPending.size < 200) targetPending.add(id);
+          }
+          if (disposed) {
+            // 旧 effect 已卸载：未确认的 batch 已回填 pending，交给当前活跃 effect 继续发。
+            exposureFlushRef.current?.();
+            return;
+          }
+          if (targetPending.size === 0) return;
           if (shouldRetry) {
             if (retryCount < 2) {
               retryCount += 1;
@@ -1014,10 +1028,14 @@ export function App() {
     document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", onPageHide);
 
+    // 上一个 effect 卸载时可能留下未发出的 pending（在途请求占着并发位没发出去），挂载即补一次调度。
+    if (targetPending.size > 0) scheduleFlush(0);
+
     if (typeof IntersectionObserver === "undefined") {
       for (const it of rows) queueId(it.id);
       return () => {
         disposed = true;
+        if (exposureFlushRef.current === kick) exposureFlushRef.current = null;
         document.removeEventListener("visibilitychange", onHidden);
         window.removeEventListener("pagehide", onPageHide);
         if (timer !== null) window.clearTimeout(timer);
@@ -1041,6 +1059,7 @@ export function App() {
     nodes.forEach((node) => observer.observe(node));
     return () => {
       disposed = true;
+      if (exposureFlushRef.current === kick) exposureFlushRef.current = null;
       observer.disconnect();
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("pagehide", onPageHide);
