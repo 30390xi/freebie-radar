@@ -4,6 +4,7 @@ import { AdminGate, AdminStatusBar } from "./components/AdminGate.tsx";
 import { AppShell } from "./components/AppShell.tsx";
 import { FeedWorkspace } from "./components/FeedWorkspace.tsx";
 import { PanelHost } from "./components/PanelHost.tsx";
+import { AdminOverview } from "./components/lazyPanels.ts";
 import { ModalHost } from "./components/ModalHost.tsx";
 import { GlassEffects } from "./components/GlassEffects.tsx";
 import { LoginWall } from "./components/LoginWall.tsx";
@@ -23,7 +24,7 @@ export function App() {
     tab, meSection, bootData, wallScreen, authHash, handleTab, refreshAll, items, stats,
     isPublicSite, adminReady, protectedMode, setAdminAuthed,
     adminEntryAllowed, authChecked, configurationError, configurationLoading, canConfigure,
-    subs, blockRules, push, setWorkspaceScope, tabs,
+    subs, sources, blockRules, push, setWorkspaceScope, tabs,
   } = controller;
 
   // 登录墙：未登录访客只看得到登录页，工作台一个节点都不渲染（首屏就是登录）
@@ -125,22 +126,17 @@ export function App() {
           >
           {(tab === "admin" || (ADMIN_TABS.has(tab) && !adminReady)) && (
             <AdminGate protectedMode={protectedMode} authChecked={authChecked} entryAllowed={adminEntryAllowed} onAuthChange={setAdminAuthed}>
-              <div className="admin-entries grid gap-x-8 sm:grid-cols-2">
-                {ADMIN_ENTRIES.map((entry) => (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    onClick={() => { setWorkspaceScope("site"); handleTab(entry.key, {}, "site"); }}
-                    className="admin-entry flex flex-col items-start gap-1.5 py-4 text-left transition-colors hover:border-ink-400"
-                  >
-                    <entry.icon size={16} className="text-accent" />
-                    <span className="text-[14px] font-semibold text-ink-950">{entry.label}</span>
-                    <span className="text-[12px] leading-relaxed text-ink-500">
-                      {!isPublicSite && entry.key === "site" ? t("访问权限、公告与版本") : entry.desc}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <AdminOverview
+                isPublicSite={isPublicSite}
+                sources={sources.data?.sources ?? []}
+                stats={stats.data}
+                subscriptionsCount={subs.data?.subscriptions.length ?? 0}
+                blockRulesCount={blockRules.data?.rules.length ?? 0}
+                onNavigate={(nextTab) => {
+                  setWorkspaceScope("site");
+                  handleTab(nextTab, {}, "site");
+                }}
+              />
             </AdminGate>
           )}
           <FeedWorkspace controller={controller} />

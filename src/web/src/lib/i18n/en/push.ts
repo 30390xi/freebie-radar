@@ -274,4 +274,22 @@ export const EN_PUSH: Record<string, string> = {
   "严格模式": "Strict mode",
   "均衡兜底": "Balanced fallback",
   "仅用规则": "Rules only",
+
+  // PushPanel sub-tabs (PR-09)
+  "推送规则导航": "Push rules navigation",
+  "渠道与时机": "Channels & timing",
+  "规则与试算": "Rules & dry-run",
+  "投递日志 ({n})": "Delivery logs ({n})",
+  "免打扰与高级": "Quiet hours & advanced",
+  "攒批周期（保存后重建定时器）": "Batch interval (rebuilds timer on save)",
+  "达到此分数马上单条发出，不等攒批": "Items at or above this score send immediately without batching",
+  "高级：消息内容字段与自定义前缀": "Advanced: message fields & custom header",
+  "自定义消息头前缀（留空用默认）": "Custom header prefix (leave blank for default)",
+  "黑五 VPS 折扣": "Black Friday VPS deals",
+  "+ 自定义路由": "+ Custom route",
+  "删除路由「{name}」？": "Delete route “{name}”?",
+  "应用路由修改": "Apply route changes",
+  "高级：数据源推送范围（{mode}）": "Advanced: source push scope ({mode})",
+  "用数据库里未推送的最新 180 条按当前已保存的筛选条件试算，立刻检查命中和被拦截原因分布。":
+    "Dry-runs the latest 180 unpushed items against the currently saved filters to inspect matches and rejection causes.",
 };

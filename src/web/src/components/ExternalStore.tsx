@@ -138,7 +138,7 @@ export function ExternalStore({ onInstalled }: { onInstalled: () => void }) {
           {shown.map((entry) => {
             const noteText = note[entry.id];
             return (
-              <div key={entry.id} className="flex flex-col rounded-md border border-ink-200 bg-surface p-3">
+              <div key={entry.id} className="flex min-w-0 flex-col rounded-md border border-ink-200 bg-surface p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -163,7 +163,7 @@ export function ExternalStore({ onInstalled }: { onInstalled: () => void }) {
                     <button
                       type="button"
                       onClick={() => void copyCommand(entry)}
-                      className="inline-flex w-full items-center gap-1 rounded border border-ink-200 bg-canvas px-1.5 py-1 text-left font-mono text-[11px] text-ink-500 hover:border-accent hover:text-accent"
+                      className="inline-flex w-full min-w-0 items-center gap-1 rounded border border-ink-200 bg-canvas px-1.5 py-1 text-left font-mono text-[11px] text-ink-500 hover:border-accent hover:text-accent"
                       title={entry.selfHosted.command}
                     >
                       <Terminal size={10} className="shrink-0" />

@@ -804,10 +804,15 @@ html:not([data-palette="liquid-glass"]) :is(.workspace-rail, .feed-card, .highli
 .subnav-tabs button[aria-selected="true"],
 .subnav-tabs button[aria-current="page"] { color: var(--color-accent); border-bottom-color: var(--color-accent); font-weight: 600; }
 .site-dialog.source-drawer-dialog { width: min(380px, calc(100vw - 24px)); height: min(86dvh, 720px); margin: auto; }
+.site-dialog.admin-drawer-dialog { width: min(500px, 100vw); max-height: 100dvh; height: 100dvh; margin: 0 0 0 auto; border-radius: 0; }
+@media (min-width: 640px) {
+  .site-dialog.admin-drawer-dialog { border-radius: 12px 0 0 12px; }
+}
 @media (min-width: 1024px) {
   .site-dialog.source-drawer-dialog { width: 380px; max-height: 100dvh; height: 100dvh; margin: 0 auto 0 0; border-radius: 0 12px 12px 0; }
 }
 @media (max-width: 639px) {
+  .admin-panel button, .admin-panel select, .admin-panel summary, .admin-entries button, .admin-overview-cards button { min-height: 44px; }
   .first-visit-notice { padding: 7px 14px; gap: 8px; }
   .feed-toolbar { padding-inline: 14px; gap: 8px; }
   .channel-nav button { min-height: 44px; padding-inline: 10px; font-size: 12px; }

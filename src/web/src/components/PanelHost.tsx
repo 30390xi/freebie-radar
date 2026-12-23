@@ -281,19 +281,24 @@ export function PanelHost({ controller }: { controller: FeedController }) {
             />
           )}
           {adminReady && tab === "site" && (
-            <ChannelsPanel
-              channels={channels}
-              defaults={defaultChannels}
-              guestHidden={guestHidden}
-              status={channelsStatus}
-              version={channelsVersion}
-              configError={channelsConfigError}
-              onReload={reloadChannels}
-              onSaved={handleChannelsSaved}
-              onNotify={notify}
+            <SiteAdminPanel
+              siteMode={bootData?.siteMode ?? "selfhost"}
+              onPublicConfigChange={boot.reload}
+              channelsSlot={
+                <ChannelsPanel
+                  channels={channels}
+                  defaults={defaultChannels}
+                  guestHidden={guestHidden}
+                  status={channelsStatus}
+                  version={channelsVersion}
+                  configError={channelsConfigError}
+                  onReload={reloadChannels}
+                  onSaved={handleChannelsSaved}
+                  onNotify={notify}
+                />
+              }
             />
           )}
-          {adminReady && tab === "site" && <SiteAdminPanel siteMode={bootData?.siteMode ?? "selfhost"} onPublicConfigChange={boot.reload} />}
           {adminReady && tab === "bot" && <BotAccessPanel mode="admin" isPublicSite={isPublicSite} />}
           {adminReady && tab === "ops" && (
             <OpsPanel

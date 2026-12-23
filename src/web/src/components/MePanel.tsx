@@ -178,7 +178,7 @@ export function MePanel({
 
   const renderLoginEmptyState = () => (
     <div className="panel me-panel space-y-3 p-6">
-      <h3 className="text-[16px] font-semibold text-ink-950">
+      <h3 className="text-[17px] font-semibold text-ink-950">
         {isPublicSite ? t("登录后管理个人中心") : t("当前为自建站单人模式")}
       </h3>
       <p className="max-w-lg text-[13px] leading-relaxed text-ink-500">

@@ -196,4 +196,35 @@ export const EN_AI: Record<string, string> = {
   "还没有判定记录": "No verdicts yet",
   "订阅与屏蔽": "Subscriptions & blocks",
   "实时同步中断，进度已暂停更新": "Live sync interrupted, progress paused",
+
+  // AiPanel sub-tabs (PR-09)
+  "AI 补审完成：通过 {kept}，拦掉 {rej}": "AI backfill done: {kept} kept, {rej} rejected",
+  "0 Token 重整完成：改分类 {c} 条，规则直判 {k} 留 / {r} 拦":
+    "0-token reclassify done: {c} recategorized, rules {k} kept / {r} rejected",
+  "AI 语义去重完成：新合并 {n} 条重复": "AI semantic dedup done: {n} duplicates merged",
+  "AI 语义去重完成：当前窗口内没有发现新增重复": "AI semantic dedup done: no new duplicates in window",
+  "AI 引擎导航": "AI engine navigation",
+  "状态与模型": "Status & model",
+  "分类与规则": "Rules & dedup",
+  "提示词与补审": "Prompts & backfill",
+  "高级参数": "Advanced",
+  "模型连接与连通测试": "Model connection & test",
+  "测试连通与判定": "Test connection & verdict",
+  "刷新状态": "Refresh status",
+  "开启后全自动运行：入库审核通过时比对一次，Telegram 推送前再比对一次。":
+    "Runs automatically when on: compares once after AI keep and once before Telegram push.",
+  "立即扫描并合并重复": "Scan & merge duplicates now",
+  "本次扫描 {scanned} 条，新合并 {merged} 条重复（{clusters} 组）":
+    "Scanned {scanned} items, merged {merged} duplicates ({clusters} clusters)",
+  "哪些数据源送进 AI 审核": "Sources sent to AI review",
+  "排除以下源": "Exclude selected sources",
+  "仅审以下源": "Only selected sources",
+  "高级：自定义入口噪音屏蔽词（逗号或换行分隔）":
+    "Advanced: custom entry-noise keywords (comma or newline separated)",
+  "例如：求购, 求助, 拼车位, 仅限自提": "e.g. WTB, help, carpool, pickup only",
+  "历史补审与 0 Token 重整": "History backfill & 0-token reclassify",
+  "仅补审未审条目": "Pending items only",
+  "重审近期条目": "Re-review recent items",
+  "复核已拦截条目": "Recheck rejected items",
+  "并发性能与模型容量档案": "Concurrency & model capacity profile",
 };

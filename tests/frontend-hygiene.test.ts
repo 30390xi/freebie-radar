@@ -419,6 +419,9 @@ describe("推送面板组件行为（真实浏览器）", () => {
       assert.deepEqual(await page.evaluate(() => window.__pushCommits), [], "空值 Enter 不应提交");
       await input.fill("20");
       await input.press("Enter");
+      assert.deepEqual(await page.evaluate(() => window.__pushCommits), [], "Enter 仅进入草稿，不得立即写库");
+      await page.locator("#push-root").getByRole("button", { name: "保存修改" }).click();
+      await page.waitForFunction(() => (window as unknown as { __pushCommits: unknown[] }).__pushCommits.length === 1);
       assert.deepEqual(await page.evaluate(() => window.__pushCommits), [{ syncPrePushLimit: 20 }]);
     } finally {
       await page.close();
