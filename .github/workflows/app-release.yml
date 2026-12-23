@@ -75,6 +75,11 @@ jobs:
           channel: stable
           cache: true
 
+      # 缓存 Gradle 依赖与 wrapper，减少每次发版重新解析 Maven Central（偶发 429 的主要来源）
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: 解码 release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -122,14 +127,33 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
           VERSION_CODE: ${{ steps.ver.outputs.code }}
-        run: flutter build apk --release --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME
+        run: |
+          set -euo pipefail
+          # Maven Central 偶发 429 时整步失败重试（已缓存的依赖第二次通常能过）
+          for i in 1 2 3; do
+            if flutter build apk --release --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME; then
+              exit 0
+            fi
+            echo "::warning::通用 APK 构建第 $i 次失败，20s 后重试"
+            sleep 20
+          done
+          exit 1
 
       - name: 构建按 ABI 拆分的 release APK
         working-directory: app
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
           VERSION_CODE: ${{ steps.ver.outputs.code }}
-        run: flutter build apk --release --split-per-abi --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if flutter build apk --release --split-per-abi --dart-define=RADAR_BASE_URL=https://radar.zichuanlan.top --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --dart-define=APP_VERSION=$VERSION_NAME; then
+              exit 0
+            fi
+            echo "::warning::分 ABI APK 构建第 $i 次失败，20s 后重试"
+            sleep 20
+          done
+          exit 1
 
       - name: 收集产物
         env:
