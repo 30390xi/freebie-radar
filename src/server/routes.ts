@@ -4109,7 +4109,26 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     return c.json({ ok, ...listInviteCodes() });
   });
 
-  app.get("/api/admin/users", (c) => c.json({ users: listUsers(Number(c.req.query("limit") ?? 200)) }));
+  app.get("/api/admin/users", (c) => {
+    const q = c.req.query("q") ?? "";
+    const providerRaw = (c.req.query("provider") ?? "").trim();
+    if (providerRaw && providerRaw !== "local" && providerRaw !== "github" && providerRaw !== "linuxdo") {
+      return c.json({ error: "provider 无效" }, 400);
+    }
+    const disabledRaw = (c.req.query("disabled") ?? "").trim();
+    let disabled: boolean | undefined;
+    if (disabledRaw === "1" || disabledRaw === "true") disabled = true;
+    else if (disabledRaw === "0" || disabledRaw === "false") disabled = false;
+    return c.json(
+      listUsers({
+        q,
+        provider: (providerRaw || undefined) as "local" | "github" | "linuxdo" | undefined,
+        disabled,
+        limit: c.req.query("limit") === undefined ? undefined : Number(c.req.query("limit")),
+        offset: c.req.query("offset") === undefined ? undefined : Number(c.req.query("offset")),
+      }),
+    );
+  });
 
   /* 本地账号（账号密码登录）：站点不开放自助注册，账号只能由管理员在这里创建。 */
   app.post("/api/admin/users/local", async (c) => {

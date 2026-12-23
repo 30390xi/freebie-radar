@@ -224,4 +224,22 @@ export const EN_ADMIN: Record<string, string> = {
   "· 已安排重启": "· restart scheduled",
   "这些接口全部要求 ADMIN_TOKEN；用 LINUX DO 登录的普通账号访问会返回 401。":
     "All these endpoints require ADMIN_TOKEN; a regular LINUX DO account gets a 401.",
+  "搜索用户名或昵称": "Search username or nickname",
+  "全部状态": "All statuses",
+  "共 {n} 位用户": "{n} users",
+  "没有匹配的用户": "No matching users",
+  "本地": "Local",
+  "第 {page} / {pages} 页": "Page {page} / {pages}",
+  "上一页": "Previous",
+  "下一页": "Next",
+  "删除邀请码": "Delete invite code",
+  "删除邀请码 {code}？已生成的核销记录也会一起失效。":
+    "Delete invite code {code}? Its redemption records will also be removed.",
+  "确认删除": "Delete",
+  "封禁用户": "Ban user",
+  "封禁 {name}？会立即清掉其登录态并停止个人推送。":
+    "Ban {name}? Their sessions will be cleared and personal push stopped immediately.",
+  "确认封禁": "Ban",
+  "保存公告": "Save announcement",
+  "修改标题或正文后点保存生效": "Edit the title or body, then click save to apply",
 };

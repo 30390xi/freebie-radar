@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { getToken } from "../lib/auth.ts";
 import { t } from "../lib/i18n.ts";
+import { Dialog } from "./Dialog.tsx";
 
 type Access = {
   loginEnabled: boolean;
@@ -39,7 +40,8 @@ type Invite = {
 
 type AdminUser = {
   id: number;
-  linuxdo_id: number;
+  linuxdo_id: number | null;
+  provider: "local" | "github" | "linuxdo";
   username: string;
   name: string | null;
   trust_level: number;
@@ -89,6 +91,8 @@ const authHeaders = (): Record<string, string> => {
 
 const jsonAuth = (): Record<string, string> => ({ "content-type": "application/json", ...authHeaders() });
 
+
+const PAGE_SIZE = 50;
 function Section({ icon: Icon, title, desc, children }: { icon: typeof Users; title: string; desc?: string; children: React.ReactNode }) {
   return (
     <section className="panel space-y-3 p-5">
@@ -128,50 +132,124 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const [resetFor, setResetFor] = useState<number | null>(null);
   const [resetPass, setResetPass] = useState("");
   const [issued, setIssued] = useState<string | null>(null);
+  const [maxUsersDraft, setMaxUsersDraft] = useState("");
+  const [userQuery, setUserQuery] = useState("");
+  const [userStatus, setUserStatus] = useState<"all" | "active" | "disabled">("all");
+  const [userPage, setUserPage] = useState(0);
+  const [userTotal, setUserTotal] = useState(0);
+  const [onboardingTitle, setOnboardingTitle] = useState("");
+  const [onboardingContent, setOnboardingContent] = useState("");
+  const [confirmInvite, setConfirmInvite] = useState<Invite | null>(null);
+  const [confirmBan, setConfirmBan] = useState<AdminUser | null>(null);
 
   const notify = useCallback((m: string) => {
     setMsg(m);
     setTimeout(() => setMsg(null), 2600);
   }, []);
 
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopPoll = useCallback(() => {
+    if (pollTimer.current !== null) {
+      clearInterval(pollTimer.current);
+      pollTimer.current = null;
+    }
+  }, []);
+  useEffect(() => stopPoll, [stopPoll]);
+
   const loadAll = useCallback(async () => {
-    const [ov, inv, usr, feed] = await Promise.all([
+    const [ov, inv, feed] = await Promise.all([
       fetch("/api/admin/overview", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/admin/invites", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/admin/users?limit=200", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/admin/site-feed-token", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
     ]);
     if (feed) setFeedToken(feed as FeedToken);
     if (ov) {
-      setAccess(ov.access as Access);
-      setOnboarding(ov.onboarding as Onboarding);
+      const nextAccess = ov.access as Access;
+      setAccess(nextAccess);
+      setMaxUsersDraft(String(nextAccess.maxUsers));
+      const nextOnboarding = ov.onboarding as Onboarding;
+      setOnboarding(nextOnboarding);
+      setOnboardingTitle(nextOnboarding.title);
+      setOnboardingContent(nextOnboarding.content);
       setBuild(ov.build as BuildInfo);
       setHostCmd(String(ov.hostUpdateCommand ?? ""));
     }
     if (inv) setInvites((inv.codes ?? []) as Invite[]);
-    if (usr) setUsers((usr.users ?? []) as AdminUser[]);
   }, []);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const patchAccess = async (patch: Partial<Access>) => {
+  useEffect(() => {
+    if (access) setMaxUsersDraft(String(access.maxUsers));
+  }, [access?.maxUsers]);
+
+  const usersReq = useRef(0);
+  const fetchUsers = useCallback(async () => {
+    const seq = ++usersReq.current;
+    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(userPage * PAGE_SIZE) });
+    const q = userQuery.trim();
+    if (q) params.set("q", q);
+    if (userStatus !== "all") params.set("disabled", userStatus === "disabled" ? "1" : "0");
+    const res = await fetch("/api/admin/users?" + params.toString(), { headers: authHeaders() });
+    if (!res.ok || seq !== usersReq.current) return;
+    const data = (await res.json().catch(() => ({}))) as { users?: AdminUser[]; total?: number };
+    if (seq !== usersReq.current) return;
+    setUsers(data.users ?? []);
+    setUserTotal(data.total ?? 0);
+  }, [userPage, userQuery, userStatus]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => void fetchUsers(), 250);
+    return () => clearTimeout(timer);
+  }, [fetchUsers]);
+
+  const patchAccess = async (patch: Partial<Access>): Promise<Access | null> => {
     const res = await fetch("/api/admin/access", { method: "PATCH", headers: jsonAuth(), body: JSON.stringify(patch) });
     const data = (await res.json().catch(() => ({}))) as { access?: Access; error?: string };
-    if (!res.ok) return notify(data.error ?? t("保存失败"));
-    setAccess(data.access ?? null);
+    if (!res.ok) {
+      notify(data.error ?? t("保存失败"));
+      return null;
+    }
+    const next = data.access ?? null;
+    setAccess(next);
     onPublicConfigChange?.();
     notify(t("已保存"));
+    return next;
   };
 
-  const saveOnboarding = async (patch: Record<string, unknown>) => {
+  const saveOnboarding = async (patch: Record<string, unknown>): Promise<Onboarding | null> => {
     const res = await fetch("/api/admin/onboarding", { method: "PATCH", headers: jsonAuth(), body: JSON.stringify(patch) });
     const data = (await res.json().catch(() => ({}))) as { onboarding?: Onboarding; error?: string };
-    if (!res.ok) return notify(data.error ?? t("保存失败"));
-    setOnboarding(data.onboarding ?? null);
+    if (!res.ok) {
+      notify(data.error ?? t("保存失败"));
+      return null;
+    }
+    const next = data.onboarding ?? null;
+    setOnboarding(next);
     onPublicConfigChange?.();
     notify(t("已保存"));
+    return next;
+  };
+
+  const deleteInvite = async (v: Invite) => {
+    const res = await fetch("/api/admin/invites/" + v.id, { method: "DELETE", headers: authHeaders() });
+    if (res.ok) setInvites(((await res.json()) as { codes: Invite[] }).codes);
+    setConfirmInvite(null);
+  };
+
+  const toggleUserDisabled = async (u: AdminUser) => {
+    const res = await fetch("/api/admin/users/" + u.id, {
+      method: "PATCH",
+      headers: jsonAuth(),
+      body: JSON.stringify({ disabled: u.disabled !== 1 }),
+    });
+    if (res.ok) {
+      setConfirmBan(null);
+      notify(u.disabled === 1 ? t("已解封") : t("已封禁"));
+      void fetchUsers();
+    }
   };
 
   const runCheck = async () => {
@@ -201,6 +279,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   };
 
   const pollJob = useCallback(() => {
+    stopPoll();
     let n = 0;
     const timer = setInterval(async () => {
       n += 1;
@@ -210,13 +289,17 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
         setJob(data.job);
         if (data.job && data.job.status !== "running") {
           clearInterval(timer);
+          if (pollTimer.current === timer) pollTimer.current = null;
           notify(data.job.status === "done" ? t("更新完成") : t("更新失败：") + (data.job.error ?? ""));
         }
       }
-      if (n > 100) clearInterval(timer);
+      if (n > 100) {
+        clearInterval(timer);
+        if (pollTimer.current === timer) pollTimer.current = null;
+      }
     }, 2000);
-  }, [notify]);
-
+    pollTimer.current = timer;
+  }, [notify, stopPoll]);
   return (
     <div className="space-y-4">
       {msg && (
@@ -295,14 +378,32 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 {t("注册名额上限")}
                 <span className="ml-1.5 text-[11px] text-ink-500">{t("0 = 不限；满了只挡新注册，老用户照常登录")}</span>
               </span>
-              <input
-                type="number"
-                min={0}
-                max={100000}
-                value={access.maxUsers}
-                onChange={(e) => void patchAccess({ maxUsers: Number(e.target.value) })}
-                className="w-24 rounded border border-ink-200 bg-surface px-2 py-1 text-right text-[12px] text-ink-900 outline-none focus:border-accent"
-              />
+              <span className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={maxUsersDraft}
+                  onChange={(e) => setMaxUsersDraft(e.target.value)}
+                  className="w-24 rounded border border-ink-200 bg-surface px-2 py-1 text-right text-[12px] text-ink-900 outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    busy !== null ||
+                    maxUsersDraft.trim() === "" ||
+                    !Number.isFinite(Number(maxUsersDraft)) ||
+                    Number(maxUsersDraft) === access.maxUsers
+                  }
+                  onClick={async () => {
+                    const saved = await patchAccess({ maxUsers: Number(maxUsersDraft) });
+                    if (saved) setMaxUsersDraft(String(saved.maxUsers));
+                  }}
+                  className="rounded-lg border border-ink-200 bg-surface px-2 py-1 text-[12px] font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-60"
+                >
+                  {t("保存")}
+                </button>
+              </span>
             </label>
           </div>
         )}
@@ -473,10 +574,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    const res = await fetch("/api/admin/invites/" + v.id, { method: "DELETE", headers: authHeaders() });
-                    if (res.ok) setInvites(((await res.json()) as { codes: Invite[] }).codes);
-                  }}
+                  onClick={() => setConfirmInvite(v)}
                   className="rounded px-1.5 py-0.5 text-[12px] text-alert hover:bg-ink-100"
                 >
                   {t("删除")}
@@ -487,13 +585,45 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
         </div>
       </Section>
 
-            <Section icon={Users} title={t("已注册用户（{n}）", { n: users.length })} desc={t("封禁会同时清掉该用户的登录态；个人 Bot 推送也会随之停用。本地账号没有第三方授权，只能由管理员在这里创建。")}>
+      <Section icon={Users} title={t("已注册用户（{n}）", { n: userTotal })} desc={t("封禁会同时清掉该用户的登录态；个人 Bot 推送也会随之停用。本地账号没有第三方授权，只能由管理员在这里创建。")}>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <input
+            value={userQuery}
+            onChange={(e) => {
+              setUserQuery(e.target.value);
+              setUserPage(0);
+            }}
+            placeholder={t("搜索用户名或昵称")}
+            className="w-[220px] rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
+          />
+          <select
+            value={userStatus}
+            onChange={(e) => {
+              setUserStatus(e.target.value as "all" | "active" | "disabled");
+              setUserPage(0);
+            }}
+            className="rounded-lg border border-ink-200 bg-surface px-2 py-1.5 text-[12px] text-ink-900 outline-none focus:border-accent"
+          >
+            <option value="all">{t("全部状态")}</option>
+            <option value="active">{t("正常")}</option>
+            <option value="disabled">{t("已封禁")}</option>
+          </select>
+          <span className="text-ink-500">{t("共 {n} 位用户", { n: userTotal })}</span>
+        </div>
+
         <div className="max-h-[280px] divide-y divide-ink-100 overflow-auto rounded-lg border border-ink-200">
-          {users.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-ink-500">{t("还没有用户")}</div>}
+          {users.length === 0 && (
+            <div className="px-3 py-6 text-center text-[12px] text-ink-500">
+              {userQuery.trim() || userStatus !== "all" ? t("没有匹配的用户") : t("还没有用户")}
+            </div>
+          )}
           {users.map((u) => (
             <div key={u.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12px]">
               <span className="font-medium text-ink-900">{u.name ?? u.username}</span>
               <span className="text-ink-500">@{u.username}</span>
+              <span className="rounded bg-ink-100 px-1.5 py-0.5 text-ink-600">
+                {u.provider === "local" ? t("本地") : u.provider === "github" ? "GitHub" : "LINUX DO"}
+              </span>
               <span className="rounded bg-ink-100 px-1.5 py-0.5 text-ink-600">TL{u.trust_level}</span>
               <span className="text-ink-500">
                 {t("收藏 {starred} · 关闭 {hidden}", { starred: u.starred, hidden: u.hidden })} {u.push_enabled === 1 ? t("· 个人推送") : ""}
@@ -513,17 +643,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  const res = await fetch("/api/admin/users/" + u.id, {
-                    method: "PATCH",
-                    headers: jsonAuth(),
-                    body: JSON.stringify({ disabled: u.disabled !== 1 }),
-                  });
-                  if (res.ok) {
-                    setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, disabled: u.disabled === 1 ? 0 : 1 } : x)));
-                    notify(u.disabled === 1 ? t("已解封") : t("已封禁"));
-                  }
-                }}
+                onClick={() => (u.disabled === 1 ? void toggleUserDisabled(u) : setConfirmBan(u))}
                 className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-ink-600 hover:bg-ink-100"
               >
                 {u.disabled === 1 ? <Check size={11} /> : <Ban size={11} />}
@@ -568,6 +688,28 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
           ))}
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-600">
+          <span>{t("第 {page} / {pages} 页", { page: userPage + 1, pages: Math.max(1, Math.ceil(userTotal / PAGE_SIZE)) })}</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={userPage <= 0}
+              onClick={() => setUserPage((p) => Math.max(0, p - 1))}
+              className="rounded-lg border border-ink-200 bg-surface px-2.5 py-1 text-[12px] font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+            >
+              {t("上一页")}
+            </button>
+            <button
+              type="button"
+              disabled={(userPage + 1) * PAGE_SIZE >= userTotal}
+              onClick={() => setUserPage((p) => p + 1)}
+              className="rounded-lg border border-ink-200 bg-surface px-2.5 py-1 text-[12px] font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+            >
+              {t("下一页")}
+            </button>
+          </div>
+        </div>
+
         {/* 本地账号（账号密码登录）：站点不开放自助注册，只能在这里发号 */}
         <div className="flex flex-wrap items-end gap-2">
           <label className="block">
@@ -606,7 +748,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 notify(t("已创建本地账号 {name}", { name: localName.trim() }));
                 setLocalName("");
                 setLocalPass("");
-                void loadAll();
+                void fetchUsers();
               } finally {
                 setBusy(null);
               }
@@ -626,20 +768,37 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
             <label className="block">
               <span className="text-[12px] text-ink-700">{t("标题")}</span>
               <input
-                defaultValue={onboarding.title}
-                onBlur={(e) => e.target.value !== onboarding.title && void saveOnboarding({ title: e.target.value })}
+                value={onboardingTitle}
+                onChange={(e) => setOnboardingTitle(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
               />
             </label>
             <label className="block">
               <span className="text-[12px] text-ink-700">{t("正文")}</span>
               <textarea
-                defaultValue={onboarding.content}
+                value={onboardingContent}
+                onChange={(e) => setOnboardingContent(e.target.value)}
                 rows={6}
-                onBlur={(e) => e.target.value !== onboarding.content && void saveOnboarding({ content: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[13px] leading-relaxed text-ink-950 outline-none focus:border-accent"
               />
             </label>
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              <button
+                type="button"
+                disabled={busy !== null || (onboardingTitle === onboarding.title && onboardingContent === onboarding.content)}
+                onClick={async () => {
+                  const saved = await saveOnboarding({ title: onboardingTitle, content: onboardingContent });
+                  if (saved) {
+                    setOnboardingTitle(saved.title);
+                    setOnboardingContent(saved.content);
+                  }
+                }}
+                className="rounded-lg bg-solid px-2.5 py-1 text-[12px] font-medium text-on-solid hover:bg-solid-hover disabled:opacity-60"
+              >
+                {t("保存公告")}
+              </button>
+              <span className="text-ink-400">{t("修改标题或正文后点保存生效")}</span>
+            </div>
             <div className="flex flex-wrap items-center gap-3 text-[12px] text-ink-700">
               <label className="inline-flex items-center gap-1.5">
                 <input
@@ -783,6 +942,53 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
         <ShieldCheck size={11} className="mr-1 inline" />
         {t("站点设置仅管理员可修改，普通账号不会获得管理权限。")}
       </p>
+
+      {confirmInvite && (
+        <Dialog label={t("删除邀请码")} onClose={() => setConfirmInvite(null)} className="max-w-[380px]">
+          <div className="panel space-y-3 p-4 text-[13px]">
+            <p className="text-ink-800">{t("删除邀请码 {code}？已生成的核销记录也会一起失效。", { code: confirmInvite.code })}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmInvite(null)}
+                className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteInvite(confirmInvite)}
+                className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
+              >
+                {t("确认删除")}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {confirmBan && (
+        <Dialog label={t("封禁用户")} onClose={() => setConfirmBan(null)} className="max-w-[380px]">
+          <div className="panel space-y-3 p-4 text-[13px]">
+            <p className="text-ink-800">{t("封禁 {name}？会立即清掉其登录态并停止个人推送。", { name: confirmBan.name ?? confirmBan.username })}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmBan(null)}
+                className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleUserDisabled(confirmBan)}
+                className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
+              >
+                {t("确认封禁")}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

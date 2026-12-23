@@ -306,10 +306,14 @@ export function findUserByLinuxdoId(linuxdoId: number) {
   }>("SELECT * FROM users WHERE linuxdo_id = ?", linuxdoId);
 }
 
+export type AdminUserProvider = "local" | "github" | "linuxdo";
+
 export type AdminUserRow = {
   id: number;
   /** 本地账号（账号密码登录）没有 OAuth id，这里是 NULL */
   linuxdo_id: number | null;
+  /** GitHub 的 id 存成负数命名空间，见 auth.ts；NULL 即本地账号 */
+  provider: AdminUserProvider;
   username: string;
   name: string | null;
   avatar_url: string | null;
@@ -322,9 +326,46 @@ export type AdminUserRow = {
   push_enabled: number;
 };
 
-export function listUsers(limit = 200): AdminUserRow[] {
-  return all<AdminUserRow>(
-    `SELECT u.id, u.linuxdo_id, u.username, u.name, u.avatar_url, u.trust_level, u.disabled,
+export type ListUsersParams = {
+  q?: string;
+  provider?: AdminUserProvider;
+  disabled?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+const USER_PROVIDER_SQL =
+  "CASE WHEN u.linuxdo_id IS NULL THEN 'local' WHEN u.linuxdo_id < 0 THEN 'github' ELSE 'linuxdo' END";
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+export function listUsers(params: ListUsersParams = {}): { users: AdminUserRow[]; total: number } {
+  const limitRaw = Number(params.limit);
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 200) : 50;
+  const offsetRaw = Number(params.offset);
+  const offset = Number.isFinite(offsetRaw) ? Math.max(Math.trunc(offsetRaw), 0) : 0;
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  const q = (params.q ?? "").trim();
+  if (q) {
+    const like = `%${escapeLike(q)}%`;
+    where.push("(u.username LIKE ? ESCAPE '\\' OR COALESCE(u.name, '') LIKE ? ESCAPE '\\')");
+    args.push(like, like);
+  }
+  if (params.provider) {
+    where.push(`${USER_PROVIDER_SQL} = ?`);
+    args.push(params.provider);
+  }
+  if (typeof params.disabled === "boolean") {
+    where.push("u.disabled = ?");
+    args.push(params.disabled ? 1 : 0);
+  }
+  const clause = where.length ? " WHERE " + where.join(" AND ") : "";
+  const total = get<{ n: number }>(`SELECT COUNT(*) AS n FROM users u${clause}`, ...args)?.n ?? 0;
+  const users = all<AdminUserRow>(
+    `SELECT u.id, u.linuxdo_id, ${USER_PROVIDER_SQL} AS provider, u.username, u.name, u.avatar_url, u.trust_level, u.disabled,
             u.created_at, u.last_login_at,
             COALESCE(s.hidden, 0) AS hidden,
             COALESCE(s.starred, 0) AS starred,
@@ -334,10 +375,13 @@ export function listUsers(limit = 200): AdminUserRow[] {
          SELECT user_id, SUM(hidden) AS hidden, SUM(starred) AS starred
            FROM user_item_states GROUP BY user_id
        ) s ON s.user_id = u.id
-       LEFT JOIN user_push_configs p ON p.user_id = u.id
-      ORDER BY u.id DESC LIMIT ?`,
-    Math.min(Math.max(limit, 1), 500),
+       LEFT JOIN user_push_configs p ON p.user_id = u.id${clause}
+      ORDER BY u.id DESC LIMIT ? OFFSET ?`,
+    ...args,
+    limit,
+    offset,
   );
+  return { users, total };
 }
 
 export function setUserDisabled(id: number, disabled: boolean): boolean {
