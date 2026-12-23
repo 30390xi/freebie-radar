@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FlaskConical, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { categoryLabel, KIND_LABEL } from "../lib/sources.ts";
 import { t } from "../lib/i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import type { Source } from "../types.ts";
 
 type Audit = {
@@ -11,6 +12,7 @@ type Audit = {
 type Preview = { ruleKind: string; finalKind: string; category: string; signals: Record<string, boolean>; hints: { fixedCategory?: string }; note: string };
 
 export function ClassificationPanel({ sources, onChanged }: { sources: Source[]; onChanged: () => void }) {
+  const { confirm, confirmDialog } = useConfirm();
   const [enabled, setEnabled] = useState(true);
   const [audit, setAudit] = useState<Audit | null>(null);
   /** 快照状态：ok / stale（>24h）/ missing。面板据此说清「这是什么时候算的」。 */
@@ -68,7 +70,7 @@ export function ClassificationPanel({ sources, onChanged }: { sources: Source[];
     if (!response.ok) throw new Error(String(data.error ?? t("操作失败")));
     return data;
   };
-  return <fieldset disabled={busy} className="panel space-y-4 p-4 sm:p-5">
+  return <><fieldset disabled={busy} className="panel space-y-4 p-4 sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink-950"><ShieldCheck size={16} className="text-accent" /> {t("分类证据校验")}</h3>
@@ -95,8 +97,8 @@ export function ClassificationPanel({ sources, onChanged }: { sources: Source[];
           <button type="button" disabled={auditRunning !== null} onClick={() => void perform(startAudit)} className="inline-flex items-center gap-1 rounded-md border border-ink-200 bg-surface px-3 py-1.5 text-[12px] disabled:opacity-50">
             {auditRunning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {auditRunning ? t("审计中…") : t("重新检查")}
           </button>
-          <button type="button" disabled={!audit?.rerouted} onClick={() => {
-            if (!window.confirm(t("按当前分类规则修正全部有效资源？不会调用 AI 或推送。"))) return;
+          <button type="button" disabled={!audit?.rerouted} onClick={async () => {
+            if (!(await confirm(t("按当前分类规则修正全部有效资源？不会调用 AI 或推送。")))) return;
             void perform(async () => {
               // 服务端一次只处理一批（默认 500 行）并返回 nextAfterId：这里按游标续跑，直到没有剩余
               let afterId: number | undefined;
@@ -139,5 +141,5 @@ export function ClassificationPanel({ sources, onChanged }: { sources: Source[];
         </div>}
       </div>
     </details>
-  </fieldset>;
+  </fieldset>{confirmDialog}</>;
 }

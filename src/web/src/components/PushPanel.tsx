@@ -30,6 +30,7 @@ import {
   type ChannelConfig,
 } from "../lib/sources.ts";
 import { t } from "../lib/i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import type {
   AiFallbackMode,
   PushLogItem,
@@ -219,6 +220,7 @@ export function PushPanel({
   onFlush: () => Promise<void>;
   onTest: () => Promise<void>;
 }) {
+  const { confirm, confirmDialog } = useConfirm();
   const [subTab, setSubTab] = useState<PushSubTab>("filters");
   const [busy, setBusy] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -274,6 +276,7 @@ export function PushPanel({
   const enabledSources = sources.filter((src) => src.enabled);
 
   return (
+    <>
     <fieldset disabled={busy !== null} className="min-w-0 space-y-4">
       {operationError && <p role="alert" className="panel border-alert-border p-3 text-[12px] text-alert">{operationError}</p>}
       {/* 总开关 + 实时状态条 */}
@@ -347,7 +350,7 @@ export function PushPanel({
           {payload?.defaults && (
             <button
               type="button"
-              onClick={() => { if (window.confirm(t("恢复默认会重置全部推送规则并关闭推送，继续吗？"))) void save({ ...payload.defaults, enabled: false }); }}
+              onClick={async () => { if (await confirm(t("恢复默认会重置全部推送规则并关闭推送，继续吗？"))) void save({ ...payload.defaults, enabled: false }); }}
               className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-surface px-3 py-2 text-[12px] font-medium text-ink-600 hover:bg-ink-100"
               title={t("恢复全部推送规则为默认值")}
             >
@@ -1619,7 +1622,7 @@ export function PushPanel({
                   onClick={async () => {
                     setBusy("flush");
                     try {
-                      if (payload?.quiet && !window.confirm(t("当前处于免打扰时段，仍要手动发送攒批吗？"))) return;
+                      if (payload?.quiet && !(await confirm(t("当前处于免打扰时段，仍要手动发送攒批吗？")))) return;
                       await onFlush();
                     } catch {
                       setOperationError(t("网络异常，无法确认发送结果，请查看记录"));
@@ -1731,5 +1734,7 @@ export function PushPanel({
         </div>
       )}
     </fieldset>
+    {confirmDialog}
+    </>
   );
 }

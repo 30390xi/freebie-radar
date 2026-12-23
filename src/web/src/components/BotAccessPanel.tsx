@@ -14,7 +14,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { t } from "../lib/i18n.ts";
-import { adminAuthHeaders } from "../lib/auth.ts";
+import { adminFetch, adminJsonHeaders } from "../lib/api.ts";
 import {
   botExposuresUrl,
   botFeedbackUrl,
@@ -152,7 +152,7 @@ function UserPickerDialog({
       try {
         const params = new URLSearchParams({ limit: "8" });
         if (q.trim()) params.set("q", q.trim());
-        const res = await fetch(`/api/admin/users?${params.toString()}`, { headers: adminAuthHeaders() });
+        const res = await adminFetch(`/api/admin/users?${params.toString()}`);
         const data = (await res.json().catch(() => ({}))) as { users?: AdminUser[] };
         if (!cancelled) setUsers(res.ok ? data.users ?? [] : []);
       } catch {
@@ -549,7 +549,7 @@ function AdminBotAccess({ isPublicSite = false }: { isPublicSite?: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(path, { headers: adminAuthHeaders() });
+      const res = await adminFetch(path);
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
         if (alive.current) setError(typeof body?.error === "string" ? body.error : t("无法读取 Bot 凭证，请确认已登录管理区"));
@@ -594,7 +594,7 @@ function AdminBotAccess({ isPublicSite = false }: { isPublicSite?: boolean }) {
     try {
       const res = await fetch(botTokensPath("admin"), {
         method: "POST",
-        headers: { "content-type": "application/json", ...adminAuthHeaders() },
+        headers: adminJsonHeaders(),
         body: JSON.stringify({
           name: name.trim() || t("我的个人 Bot"),
           ...(createUserId !== null ? { userId: createUserId } : {}),
@@ -618,7 +618,7 @@ function AdminBotAccess({ isPublicSite = false }: { isPublicSite?: boolean }) {
   const rotate = useCallback(async (id: number) => {
     setBusy(`rotate-${id}`);
     try {
-      const res = await fetch(`${botTokensPath("admin")}/${id}/rotate`, { method: "POST", headers: adminAuthHeaders() });
+      const res = await adminFetch(`${botTokensPath("admin")}/${id}/rotate`, { method: "POST" });
       const data = (await res.json().catch(() => null)) as { token?: string; error?: string } | null;
       if (!res.ok || typeof data?.token !== "string") {
         notify(data?.error ?? t("轮换失败"));
@@ -637,7 +637,7 @@ function AdminBotAccess({ isPublicSite = false }: { isPublicSite?: boolean }) {
   const revoke = useCallback(async (id: number) => {
     setBusy(`revoke-${id}`);
     try {
-      const res = await fetch(`${botTokensPath("admin")}/${id}/revoke`, { method: "POST", headers: adminAuthHeaders() });
+      const res = await adminFetch(`${botTokensPath("admin")}/${id}/revoke`, { method: "POST" });
       if (!res.ok) {
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
         notify(data?.error ?? t("撤销失败"));
@@ -658,7 +658,7 @@ function AdminBotAccess({ isPublicSite = false }: { isPublicSite?: boolean }) {
     try {
       const res = await fetch(`${botTokensPath("admin")}/${item.id}`, {
         method: "PATCH",
-        headers: { "content-type": "application/json", ...adminAuthHeaders() },
+        headers: adminJsonHeaders(),
         body: JSON.stringify({ userId }),
       });
       const data = (await res.json().catch(() => null)) as { error?: string } | null;

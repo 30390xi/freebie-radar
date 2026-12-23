@@ -26,13 +26,23 @@ import ts from "typescript";
  * WIRING_FILE 可指向一份故意改坏的副本做反证。
  */
 
-const appFile = process.env.WIRING_FILE
-  ? resolve(process.cwd(), process.env.WIRING_FILE)
-  : fileURLToPath(new URL("../src/web/src/App.tsx", import.meta.url));
-const src = readFileSync(appFile, "utf8");
-const sf = ts.createSourceFile(appFile, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const where = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-const text = (node: ts.Node): string => node.getText(sf);
+const appFiles = process.env.WIRING_FILE
+  ? [resolve(process.cwd(), process.env.WIRING_FILE)]
+  : [
+      "../src/web/src/App.tsx",
+      "../src/web/src/hooks/useFeedController.ts",
+      "../src/web/src/components/FeedWorkspace.tsx",
+      "../src/web/src/components/AppShell.tsx",
+      "../src/web/src/components/MobileNav.tsx",
+      "../src/web/src/components/PanelHost.tsx",
+      "../src/web/src/components/ModalHost.tsx",
+    ].map((rel) => fileURLToPath(new URL(rel, import.meta.url)));
+const sources = appFiles.map((file) => {
+  const src = readFileSync(file, "utf8");
+  return ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+});
+const where = (node: ts.Node): number => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
+const text = (node: ts.Node): string => node.getText(node.getSourceFile());
 
 type RenderPoint = { label: string; tag: string; attrs: Map<string, string> };
 
@@ -74,7 +84,7 @@ const walk = (node: ts.Node): void => {
   }
   ts.forEachChild(node, walk);
 };
-walk(sf);
+for (const sf of sources) walk(sf);
 
 function findCallback(name: string): ts.CallExpression {
   const call = callbacks.get(name);
@@ -149,7 +159,7 @@ test("patch() 成功后刷新每日精选 digestDetail（P1-7）", () => {
 
   const reloads = collect(fn, isCall)
     .filter((inner) => ts.isPropertyAccessExpression(inner.expression) && inner.expression.name.text === "reload")
-    .filter((inner) => inner.getStart(sf) >= successStart)
+    .filter((inner) => inner.getStart() >= successStart)
     .map((inner) => text(inner.expression));
   assert.ok(
     reloads.includes("digestDetail.reload"),
@@ -172,7 +182,7 @@ test("patch() 成功后刷新每日精选 digestDetail（P1-7）", () => {
   assert.ok(ts.isBinaryExpression(cond), "patch() 里 if (tab ...) 的条件不是二元比较，接线测试无法断言方向");
   assert.equal(cond.operatorToken.kind, ts.SyntaxKind.EqualsEqualsEqualsToken, "if (tab ...) 的比较方向必须是 ===（写成 !== 会让「不在日报页时 reload、在日报页时不 reload」，P1-7 回归）");
   assert.equal(text(cond.right).trim(), '"digest"', "if (tab ...) 必须判断 tab === \"digest\"，实际右侧是 " + text(cond.right).trim());
-  if (/\btab\b/.test(src.slice(successStart, fn.getEnd()))) {
+  if (/\btab\b/.test(fn.getSourceFile().text.slice(successStart, fn.getEnd()))) {
     assert.ok(depNames.includes("tab"), "成功分支里按 tab 做了判断却没把 tab 放进依赖数组（[" + depNames.join(", ") + "]）");
   }
 });
@@ -265,7 +275,7 @@ test("items / stats 的 useApi 必须带 identityScope（切换身份不得复�
   // 变异 M18：把 items 的第二个参数删掉 → 7/7 全绿。但 useApi 的 key 是 url + scope，
   // 没有 scope 时身份切换（匿名→登录、A→B）不会重取，页面可能继续显示上一个人的
   // 收藏/已读/个性化顺序。这条把它钉住。
-  const calls = collect(sf, isCall).filter((node) => text(node.expression) === "useApi");
+  const calls = sources.flatMap((file) => collect(file, isCall)).filter((node) => text(node.expression) === "useApi");
   assert.ok(calls.length > 0, "App.tsx 里找不到 useApi 调用——接线测试已失效");
   const scoped = calls.filter((node) => node.arguments[1] && text(node.arguments[1]).trim().length > 0);
   assert.ok(scoped.length > 0, "没有任何 useApi 调用带 scope（identityScope/configScopeKey 全部丢失）→ 切换身份会看到上一个人的数据");

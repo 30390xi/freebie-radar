@@ -26,7 +26,7 @@ function stubGlobals(overrides: Record<string, unknown>): () => void {
 
 test("中文 IME 防护：5 处自定义 Enter 提交均检查 isComposing 且兼容 Safari keyCode 229", () => {
   const files = [
-    "src/web/src/App.tsx",
+    "src/web/src/components/AppShell.tsx",
     "src/web/src/components/AuthModal.tsx",
     "src/web/src/components/LoginWall.tsx",
     "src/web/src/components/PushPanel.tsx",

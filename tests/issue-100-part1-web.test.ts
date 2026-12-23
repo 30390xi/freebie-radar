@@ -68,7 +68,7 @@ test("AdminGate：密码框 autoComplete=current-password，错误提示 role=al
 });
 
 test("App：顶栏头像 img 带 width/height 与 referrerPolicy=no-referrer", () => {
-  const src = source("src/web/src/App.tsx");
+  const src = source("src/web/src/components/AppShell.tsx");
   const img = /<img src=\{me\.avatarUrl\}[^>]*\/>/.exec(src)?.[0] ?? "";
   assert.ok(img, "应存在头像 img");
   assert.match(img, /width=\{24\}/);
@@ -79,18 +79,18 @@ test("App：顶栏头像 img 带 width/height 与 referrerPolicy=no-referrer", (
 test("ItemView：封面统一 decoding=async，首屏前 4 张免 lazy", () => {
   const src = source("src/web/src/components/ItemView.tsx");
   assert.match(src, /loading=\{priority \? "eager" : "lazy"\}/, "卡片封面应按 priority 切换 eager/lazy");
-  assert.match(source("src/web/src/App.tsx"), /priority=\{index < 4\}/, "App 应给前 4 张卡片传 priority");
+  assert.match(source("src/web/src/components/FeedWorkspace.tsx"), /priority=\{index < 4\}/, "App 应给前 4 张卡片传 priority");
   const tags = [...src.matchAll(/^\s*<img\b[\s\S]*?\/>/gm)].map((m) => m[0]);
   assert.equal(tags.length, 2, "ItemView 应恰有两处封面 img");
   for (const tag of tags) assert.match(tag, /decoding="async"/, "两处封面都应补 decoding=async");
 });
 
 test("App：fetchChannelsBounded 不依赖 AbortSignal.any，超时与外部 abort 均返回 null", async () => {
-  const src = source("src/web/src/App.tsx");
+  const src = source("src/web/src/lib/channels.ts");
   assert.match(src, /new AbortController\(\)/, "应使用 AbortController 而非 AbortSignal.any");
   assert.doesNotMatch(src, /AbortSignal\.any\(/, "不得依赖 AbortSignal.any（老浏览器会同步抛 TypeError）");
 
-  const { fetchChannelsBounded } = (await tsImport("../src/web/src/App.tsx?issue100=bounded", import.meta.url)) as typeof import("../src/web/src/App.tsx");
+  const { fetchChannelsBounded } = (await tsImport("../src/web/src/lib/channels.ts?issue100=bounded", import.meta.url)) as typeof import("../src/web/src/lib/channels.ts");
   const g = globalThis as unknown as Record<string, unknown>;
   const prevFetch = g.fetch;
   const anyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any");

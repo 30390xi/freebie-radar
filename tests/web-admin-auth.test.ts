@@ -343,8 +343,8 @@ test("selfhost 有密 + loginEnabled：adminReady 时 sources/stats/items 读与
 });
 
 test("App 接线：adminReady 时 sources/stats/items 与详情/patch 重拉显式附带管理头，/api/me/* 不带", () => {
-  const src = readFileSync(new URL("../src/web/src/App.tsx", import.meta.url), "utf8");
-  const sf = ts.createSourceFile("App.tsx", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const src = readFileSync(new URL("../src/web/src/hooks/useFeedController.ts", import.meta.url), "utf8");
+  const sf = ts.createSourceFile("useFeedController.ts", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const text = (node: ts.Node): string => node.getText(sf);
   const calls: ts.CallExpression[] = [];
   const visit = (node: ts.Node): void => {

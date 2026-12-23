@@ -14,6 +14,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { t } from "../lib/i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import {
   WEBHOOK_CHANNEL_TYPES,
   WEBHOOK_PLACEHOLDER_NAMES,
@@ -93,6 +94,7 @@ function Toast2({ msg }: { msg: string | null }) {
 }
 
 export function UserPushPanel({ boot }: { boot: Bootstrap }) {
+  const { confirm, confirmDialog } = useConfirm();
   const [payload, setPayload] = useState<MePushPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -211,6 +213,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
     : Boolean(tokenInput.trim()) || chatInput.trim() !== cfg.chatId;
 
   return (
+    <>
     <fieldset disabled={busy !== null || saving} className="min-w-0 space-y-4">
       <Toast2 msg={toast} />
       <PageHeading eyebrow={t("个人空间")} title={t("个人推送")} description={t("把感兴趣的资源送到自己的渠道。先完成接入，再调整频率；所有设置只影响你自己。")}
@@ -293,8 +296,8 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                 type="button"
                 onClick={async () => {
                   if (v === cfg.settings.deliverVia) return;
-                  if (viaApp && !window.confirm(t("切走会关闭 App 通道，App 将恢复只收全站推送。继续吗？"))) return;
-                  if (credentialsDirty && !window.confirm(t("切换渠道会放弃当前未保存的凭据更改，继续吗？"))) return;
+                  if (viaApp && !(await confirm(t("切走会关闭 App 通道，App 将恢复只收全站推送。继续吗？")))) return;
+                  if (credentialsDirty && !(await confirm(t("切换渠道会放弃当前未保存的凭据更改，继续吗？")))) return;
                   if (await save({ deliverVia: v, enabled: false })) {
                     setTokenInput(""); setChatInput(cfg.chatId);
                     setWebhookInput(str(cfg.settings.webhookUrl, "")); setSecretInput(str(cfg.settings.webhookSecret, ""));
@@ -459,7 +462,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
               <button
                 type="button"
                 onClick={async () => {
-                  if (!window.confirm(t("清除 Token 会关闭 Telegram 推送，继续吗？"))) return;
+                  if (!(await confirm(t("清除 Token 会关闭 Telegram 推送，继续吗？")))) return;
                   if (await save({ clearToken: true, enabled: false })) notify(t("Token 已清除，推送已关闭"));
                 }}
                 className="rounded-lg border border-ink-200 px-3 py-1.5 text-[12px] font-medium text-alert hover:bg-ink-100"
@@ -552,7 +555,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
               onClick={async () => {
                 setBusy("flush");
                 try {
-                  if (payload.quiet && !window.confirm(t("当前是免打扰时段，仍要发送自己的攒批队列吗？"))) return;
+                  if (payload.quiet && !(await confirm(t("当前是免打扰时段，仍要发送自己的攒批队列吗？")))) return;
                   const res = await fetch("/api/me/push/flush", { method: "POST" });
                   if (!res.ok) {
                     notify((await readErrorBody(res)) ?? t("发送失败"));
@@ -804,5 +807,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
         </div>
       )}
     </fieldset>
+    {confirmDialog}
+    </>
   );
 }

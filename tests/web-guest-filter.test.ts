@@ -134,7 +134,7 @@ test("超出上限的那一段永不判失效（即使它真的解析不出来�
 
 test("App 的「清理失效记录」必须走切片后的判定，且只认「已关闭」列表那次请求", () => {
   // 接线护栏：pruneClosed 若改回 `unresolvedHiddenIds(guest.hidden, …)`，这里会红。
-  const app = readFileSync(fileURLToPath(new URL("../src/web/src/App.tsx", import.meta.url)), "utf8");
+  const app = readFileSync(fileURLToPath(new URL("../src/web/src/hooks/useFeedController.ts", import.meta.url)), "utf8");
   const start = app.indexOf("const pruneClosed = useCallback(");
   assert.ok(start > 0, "App.tsx 里找不到 pruneClosed —— 接线测试已失效，请同步更新本测试");
   const body = app.slice(start, app.indexOf("\n  }, [", start));

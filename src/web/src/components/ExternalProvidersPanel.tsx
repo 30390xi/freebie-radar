@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Download, Pencil, Plug, Plus, Save, Store, Trash2, X } from "lucide-react";
 import { ExternalStore } from "./ExternalStore.tsx";
 import { t } from "../lib/i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 type Row = { id: string; label: string; builtin: boolean; enabled: boolean; config: Record<string, unknown> };
 
@@ -20,6 +21,7 @@ const NEW_TEMPLATE = {
  * 外部结果永不落 items，所以这一页没有分类/间隔/游标这些字段，只有地址与字段映射。
  */
 export function ExternalProvidersPanel() {
+  const { confirm, confirmDialog } = useConfirm();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,7 +172,7 @@ export function ExternalProvidersPanel() {
   }
 
   async function remove(row: Row) {
-    if (!window.confirm(t("删除外部源「{name}」？它的缓存也会一起清掉。", { name: row.label }))) return;
+    if (!(await confirm(t("删除外部源「{name}」？它的缓存也会一起清掉。", { name: row.label })))) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/external/providers/${encodeURIComponent(row.id)}`, { method: "DELETE" });
@@ -475,6 +477,7 @@ export function ExternalProvidersPanel() {
       </div>
       </>
       )}
+      {confirmDialog}
     </div>
   );
 }

@@ -15,7 +15,7 @@ import {
   LogOut,
   Trash2,
 } from "lucide-react";
-import { getToken } from "../lib/auth.ts";
+import { adminFetch, adminJsonHeaders } from "../lib/api.ts";
 import { t } from "../lib/i18n.ts";
 import { Dialog } from "./Dialog.tsx";
 
@@ -87,12 +87,6 @@ type UpdateJob = {
   restartScheduled: boolean;
 };
 
-const authHeaders = (): Record<string, string> => {
-  const token = getToken();
-  return token ? { authorization: "Bearer " + token } : {};
-};
-
-const jsonAuth = (): Record<string, string> => ({ "content-type": "application/json", ...authHeaders() });
 
 
 const PAGE_SIZE = 50;
@@ -163,9 +157,9 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
 
   const loadAll = useCallback(async () => {
     const [ov, inv, feed] = await Promise.all([
-      fetch("/api/admin/overview", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/admin/invites", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/admin/site-feed-token", { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
+      adminFetch("/api/admin/overview").then((r) => (r.ok ? r.json() : null)),
+      adminFetch("/api/admin/invites").then((r) => (r.ok ? r.json() : null)),
+      adminFetch("/api/admin/site-feed-token").then((r) => (r.ok ? r.json() : null)),
     ]);
     if (feed) setFeedToken(feed as FeedToken);
     if (ov) {
@@ -198,7 +192,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
     if (q) params.set("q", q);
     if (userStatus !== "all") params.set("disabled", userStatus === "disabled" ? "1" : "0");
     if (userProvider !== "all") params.set("provider", userProvider);
-    const res = await fetch("/api/admin/users?" + params.toString(), { headers: authHeaders() });
+    const res = await adminFetch("/api/admin/users?" + params.toString());
     if (!res.ok || seq !== usersReq.current) return;
     const data = (await res.json().catch(() => ({}))) as { users?: AdminUser[]; total?: number };
     if (seq !== usersReq.current) return;
@@ -212,7 +206,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   }, [fetchUsers]);
 
   const patchAccess = async (patch: Partial<Access>): Promise<Access | null> => {
-    const res = await fetch("/api/admin/access", { method: "PATCH", headers: jsonAuth(), body: JSON.stringify(patch) });
+    const res = await adminFetch("/api/admin/access", { method: "PATCH", headers: adminJsonHeaders(), body: JSON.stringify(patch) });
     const data = (await res.json().catch(() => ({}))) as { access?: Access; error?: string };
     if (!res.ok) {
       notify(data.error ?? t("保存失败"));
@@ -226,7 +220,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   };
 
   const saveOnboarding = async (patch: Record<string, unknown>): Promise<Onboarding | null> => {
-    const res = await fetch("/api/admin/onboarding", { method: "PATCH", headers: jsonAuth(), body: JSON.stringify(patch) });
+    const res = await adminFetch("/api/admin/onboarding", { method: "PATCH", headers: adminJsonHeaders(), body: JSON.stringify(patch) });
     const data = (await res.json().catch(() => ({}))) as { onboarding?: Onboarding; error?: string };
     if (!res.ok) {
       notify(data.error ?? t("保存失败"));
@@ -240,7 +234,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   };
 
   const deleteInvite = async (v: Invite) => {
-    const res = await fetch("/api/admin/invites/" + v.id, { method: "DELETE", headers: authHeaders() });
+    const res = await adminFetch("/api/admin/invites/" + v.id, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as { codes?: Invite[]; error?: string };
     if (!res.ok) return notify(data.error ?? t("删除失败"));
     if (data.codes) setInvites(data.codes);
@@ -255,7 +249,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const toggleUserDisabled = async (u: AdminUser) => {
     const res = await fetch("/api/admin/users/" + u.id, {
       method: "PATCH",
-      headers: jsonAuth(),
+      headers: adminJsonHeaders(),
       body: JSON.stringify({ disabled: u.disabled !== 1 }),
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
@@ -266,7 +260,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   };
 
   const revokeUserSessions = async (u: AdminUser) => {
-    const res = await fetch("/api/admin/users/" + u.id + "/revoke-sessions", { method: "POST", headers: authHeaders() });
+    const res = await adminFetch("/api/admin/users/" + u.id + "/revoke-sessions", { method: "POST" });
     const data = (await res.json().catch(() => ({}))) as { revokedSessions?: number; error?: string };
     if (!res.ok) return notify(data.error ?? t("操作失败"));
     notify(t("已踢下线"));
@@ -274,7 +268,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   };
 
   const deleteUser = async (u: AdminUser) => {
-    const res = await fetch("/api/admin/users/" + u.id, { method: "DELETE", headers: authHeaders() });
+    const res = await adminFetch("/api/admin/users/" + u.id, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok) return notify(data.error ?? t("删除失败"));
     setConfirmDelete(null);
@@ -285,7 +279,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const runCheck = async () => {
     setBusy("check");
     try {
-      const res = await fetch("/api/admin/update/check", { headers: authHeaders() });
+      const res = await adminFetch("/api/admin/update/check");
       const data = (await res.json().catch(() => ({}))) as UpdateCheck & { error?: string };
       if (!res.ok) return notify(data.error ?? t("检查失败"));
       setCheck(data);
@@ -298,7 +292,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const runUpdate = async () => {
     setBusy("update");
     try {
-      const res = await fetch("/api/admin/update/run", { method: "POST", headers: authHeaders() });
+      const res = await adminFetch("/api/admin/update/run", { method: "POST" });
       const data = (await res.json().catch(() => ({}))) as { job?: UpdateJob; error?: string };
       if (!res.ok) return notify(data.error ?? t("启动失败"));
       setJob(data.job ?? null);
@@ -313,7 +307,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
     let n = 0;
     const timer = setInterval(async () => {
       n += 1;
-      const res = await fetch("/api/admin/update/status", { headers: authHeaders() });
+      const res = await adminFetch("/api/admin/update/status");
       if (res.ok) {
         const data = (await res.json()) as { job: UpdateJob | null };
         setJob(data.job);
@@ -481,7 +475,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                   onClick={async () => {
                     setBusy("feed-token");
                     try {
-                      const res = await fetch("/api/admin/site-feed-token", { method: "POST", headers: authHeaders() });
+                      const res = await adminFetch("/api/admin/site-feed-token", { method: "POST" });
                       const data = (await res.json().catch(() => ({}))) as typeof feedToken | { error?: string };
                       if (!res.ok) return notify((data as { error?: string }).error ?? t("重置失败"));
                       setFeedToken(data as typeof feedToken);
@@ -542,7 +536,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
               try {
                 const res = await fetch("/api/admin/invites", {
                   method: "POST",
-                  headers: jsonAuth(),
+                  headers: adminJsonHeaders(),
                   body: JSON.stringify({ count: inviteCount, maxUses: inviteUses, expiresDays: inviteDays, note: inviteNote }),
                 });
                 const data = (await res.json().catch(() => ({}))) as { created?: Invite[]; codes?: Invite[]; error?: string };
@@ -593,7 +587,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                   onClick={async () => {
                     const res = await fetch("/api/admin/invites/" + v.id, {
                       method: "PATCH",
-                      headers: jsonAuth(),
+                      headers: adminJsonHeaders(),
                       body: JSON.stringify({ disabled: v.disabled !== 1 }),
                     });
                     if (res.ok) setInvites(((await res.json()) as { codes: Invite[] }).codes);
@@ -729,7 +723,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                       try {
                         const res = await fetch("/api/admin/users/" + u.id + "/password", {
                           method: "POST",
-                          headers: jsonAuth(),
+                          headers: adminJsonHeaders(),
                           body: JSON.stringify({ ...(resetPass ? { password: resetPass } : {}), revokeSessions: resetRevoke }),
                         });
                         const data = (await res.json().catch(() => ({}))) as { password?: string; revokedSessions?: number; error?: string };
@@ -803,7 +797,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
               try {
                 const res = await fetch("/api/admin/users/local", {
                   method: "POST",
-                  headers: jsonAuth(),
+                  headers: adminJsonHeaders(),
                   body: JSON.stringify({ username: localName.trim(), password: localPass }),
                 });
                 const data = (await res.json().catch(() => ({}))) as { error?: string };

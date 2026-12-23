@@ -78,8 +78,16 @@ const PUBLIC_GET_EXACT = new Set([
   "/api/site/bootstrap",
   "/api/rss",
   "/api/external/providers",
+  "/api/external/search",
 ]);
-const PUBLIC_GET_PREFIX = ["/api/items/", "/api/digests/", "/api/external/search"];
+/**
+ * 公开 GET 的条目读路径与日报/周报存档：与 src/server/routes/manifest.ts 的
+ * PUBLIC_GET_ITEMS_RE / PUBLIC_GET_DIGESTS_RE 逐字一致。
+ * 旧口径 `/api/items/`、`/api/digests/` 前缀会把 `/api/items/not-a-number`、
+ * `/api/items/1/anything`、`/api/digests/../x` 也当成公开读（服务端已收紧为精确形状）。
+ */
+export const PUBLIC_GET_ITEMS_RE = /^\/api\/items\/\d+(?:\/related)?$/;
+export const PUBLIC_GET_DIGESTS_RE = /^\/api\/digests\/\d{4}-\d{2}-\d{2}(?:~\d{2}-\d{2})?$/;
 
 /**
  * 判断一次同源 API 请求是否需要附带 Bearer ADMIN_TOKEN。
@@ -110,7 +118,7 @@ export function shouldAttachAdminToken(pathname: string, method = "GET", search 
       return params.get("includeBlocked") === "1" || params.get("preset") === "review";
     }
     if (PUBLIC_GET_EXACT.has(pathname)) return false;
-    if (PUBLIC_GET_PREFIX.some((prefix) => pathname.startsWith(prefix))) return false;
+    if (PUBLIC_GET_ITEMS_RE.test(pathname) || PUBLIC_GET_DIGESTS_RE.test(pathname)) return false;
   }
   return true;
 }
