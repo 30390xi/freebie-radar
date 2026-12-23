@@ -58,12 +58,14 @@ import { PUSH_WS_PATH, broadcastNoticeToUser, registerPushWebSocket } from "./pu
 import {
   createInviteCodes,
   deleteInviteCode,
+  deleteUser,
   getAccessControl,
   getOnboarding,
   listInviteCodes,
   listUsers,
   saveAccessControl,
   saveOnboarding,
+  revokeUserSessions,
   setUserDisabled,
   toggleInviteCode,
   countUsers,
@@ -4152,12 +4154,12 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
 
   /**
    * 管理员重置密码：带 password 就直接设成它；不带就生成一次性初始密码并**只回这一次**。
-   * 重置后该用户的旧密码立即失效（哈希被覆盖），已登录会话不强制下线——登录态与密码是两件事。
+   * 重置后该用户的旧密码立即失效（哈希被覆盖）；默认同时踢掉其全部活跃会话（revokeSessions: false 可保留）。
    */
   app.post("/api/admin/users/:id/password", async (c) => {
     const id = Number(c.req.param("id"));
     if (!Number.isInteger(id) || id <= 0) return c.json({ error: "用户 ID 无效" }, 400);
-    const body = (await c.req.json().catch(() => ({}))) as { password?: string } | null;
+    const body = (await c.req.json().catch(() => ({}))) as { password?: string; revokeSessions?: boolean } | null;
     const given = (body?.password ?? "").trim();
     if (given) {
       const bad = validatePassword(given);
@@ -4172,7 +4174,8 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
       if (isPasswordUsernameConflict(err)) return c.json({ error: PASSWORD_USERNAME_CONFLICT }, 409);
       throw err;
     }
-    return c.json({ ok: true, password: given ? undefined : password });
+    const revokedSessions = body?.revokeSessions === false ? 0 : revokeUserSessions(id);
+    return c.json({ ok: true, password: given ? undefined : password, revokedSessions });
   });
 
   app.patch("/api/admin/users/:id", async (c) => {
@@ -4180,6 +4183,20 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     if (typeof body.disabled !== "boolean") return c.json({ error: "disabled required" }, 400);
     const ok = setUserDisabled(Number(c.req.param("id")), body.disabled);
     return c.json({ ok });
+  });
+
+  app.post("/api/admin/users/:id/revoke-sessions", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "用户 ID 无效" }, 400);
+    if (!get<{ id: number }>("SELECT id FROM users WHERE id = ?", id)) return c.json({ error: "用户不存在" }, 404);
+    return c.json({ ok: true, revokedSessions: revokeUserSessions(id) });
+  });
+
+  app.delete("/api/admin/users/:id", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "用户 ID 无效" }, 400);
+    if (!deleteUser(id)) return c.json({ error: "用户不存在" }, 404);
+    return c.json({ ok: true });
   });
 
   app.get("/api/admin/onboarding", (c) => c.json({ onboarding: getOnboarding() }));

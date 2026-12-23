@@ -324,6 +324,7 @@ export type AdminUserRow = {
   hidden: number;
   starred: number;
   push_enabled: number;
+  active_sessions: number;
 };
 
 export type ListUsersParams = {
@@ -369,7 +370,8 @@ export function listUsers(params: ListUsersParams = {}): { users: AdminUserRow[]
             u.created_at, u.last_login_at,
             COALESCE(s.hidden, 0) AS hidden,
             COALESCE(s.starred, 0) AS starred,
-            COALESCE(p.enabled, 0) AS push_enabled
+            COALESCE(p.enabled, 0) AS push_enabled,
+            (SELECT COUNT(*) FROM sessions ss WHERE ss.user_id = u.id AND ss.expires_at > ?) AS active_sessions
        FROM users u
        LEFT JOIN (
          SELECT user_id, SUM(hidden) AS hidden, SUM(starred) AS starred
@@ -377,6 +379,7 @@ export function listUsers(params: ListUsersParams = {}): { users: AdminUserRow[]
        ) s ON s.user_id = u.id
        LEFT JOIN user_push_configs p ON p.user_id = u.id${clause}
       ORDER BY u.id DESC LIMIT ? OFFSET ?`,
+    new Date().toISOString(),
     ...args,
     limit,
     offset,
@@ -386,11 +389,28 @@ export function listUsers(params: ListUsersParams = {}): { users: AdminUserRow[]
 
 export function setUserDisabled(id: number, disabled: boolean): boolean {
   const res = run("UPDATE users SET disabled = ? WHERE id = ?", disabled ? 1 : 0, id);
-  if (disabled) {
-    run("DELETE FROM sessions WHERE user_id = ?", id);
-    disconnectPushUser(id);
-  }
+  if (disabled) revokeUserSessions(id);
   return Number(res.changes) > 0;
+}
+
+/**
+ * 撤销用户会话：删 sessions 行并立即断开该用户的 Push WebSocket。
+ * exceptSessionId 用于改密时保留当前会话；被保留会话的 WS 也会断开，客户端凭仍有效的 cookie 重连。
+ */
+export function revokeUserSessions(userId: number, exceptSessionId?: string): number {
+  const res = exceptSessionId
+    ? run("DELETE FROM sessions WHERE user_id = ? AND id != ?", userId, exceptSessionId)
+    : run("DELETE FROM sessions WHERE user_id = ?", userId);
+  disconnectPushUser(userId);
+  return Number(res.changes);
+}
+
+/** 删除用户：依赖外键 ON DELETE CASCADE 与 v61 触发器清理关联数据，同时断开其 Push WebSocket。 */
+export function deleteUser(id: number): boolean {
+  const res = run("DELETE FROM users WHERE id = ?", id);
+  if (Number(res.changes) === 0) return false;
+  disconnectPushUser(id);
+  return true;
 }
 
 export function countUsers(): number {

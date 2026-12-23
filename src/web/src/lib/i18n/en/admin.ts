@@ -242,4 +242,13 @@ export const EN_ADMIN: Record<string, string> = {
   "确认封禁": "Ban",
   "保存公告": "Save announcement",
   "修改标题或正文后点保存生效": "Edit the title or body, then click save to apply",
+  "活跃会话 {n}": "Active sessions {n}",
+  "踢下线": "Sign out sessions",
+  "已踢下线": "Sessions signed out",
+  "删除用户": "Delete user",
+  "已删除用户": "User deleted",
+  "重置后强制下线": "Force sign-out after reset",
+  "已重置，该用户的其他会话已退出": "Reset — that user's other sessions have been signed out",
+  "删除 {name}？会连同其收藏、推送配置、会话等全部数据一起删除，无法恢复。":
+    "Delete {name}? Their stars, push settings, sessions and all related data will be removed permanently.",
 };

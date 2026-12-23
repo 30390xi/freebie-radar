@@ -21,6 +21,7 @@ import {
   findLocalUser,
   isPasswordUsernameConflict,
   PASSWORD_USERNAME_CONFLICT,
+  revokeUserSessions,
   setUserPassword,
   findUserByLinuxdoId,
   getAccessControl,
@@ -855,7 +856,8 @@ function finishLogin(c: Context, profile: LinuxdoProfile, options: LoginFinishOp
       if (isPasswordUsernameConflict(err)) return c.json({ error: PASSWORD_USERNAME_CONFLICT }, 409);
       throw err;
     }
-    return c.json({ ok: true });
+    const revokedSessions = revokeUserSessions(id.user.id, getCookie(c, SESSION_COOKIE));
+    return c.json({ ok: true, revokedSessions });
   });
 
   /** 本地模拟登录：只在非生产 + 显式开启时可用，用来验证多账号隔离与双 Bot 推送 */

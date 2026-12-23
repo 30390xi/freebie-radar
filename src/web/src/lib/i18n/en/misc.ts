@@ -55,6 +55,8 @@ export const EN_MISC: Record<string, string> = {
   "两次输入的新密码不一致": "The two new passwords do not match",
   "保存失败": "Could not save",
   "密码已保存": "Password saved",
+  "密码已保存，其他设备已退出登录": "Password saved; other devices have been signed out",
+  "修改或设置密码后，其他设备上的登录会立即退出。": "Changing or setting your password signs out all other devices immediately.",
   "站点开启了邀请码注册，请填写邀请码完成注册": "This site requires an invite code — enter one to finish signing up",
 
   // LoginWall（登录墙首屏）

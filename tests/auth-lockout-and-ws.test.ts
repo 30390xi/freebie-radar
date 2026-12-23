@@ -253,3 +253,177 @@ test("password：generateInitialPassword 稳定生成 12 位字母数字且全�
     assert.equal(pw.validatePassword(out), null);
   }
 });
+
+
+const ADMIN_AUTH = { authorization: "Bearer b2-admin-token-secret" };
+const jsonAdmin = { "content-type": "application/json", ...ADMIN_AUTH };
+
+function seedSession(id: string, userId: number, now: string): void {
+  const exp = new Date(Date.now() + 86_400_000).toISOString();
+  db.run("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", id, userId, exp, now);
+}
+
+function seedUser(linuxdoId: number, username: string, passwordHash: string | null, now: string): number {
+  db.run("DELETE FROM users WHERE linuxdo_id = ?", linuxdoId);
+  db.run(
+    `INSERT INTO users (linuxdo_id, username, password_hash, rss_token, disabled, created_at, last_login_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?)`,
+    linuxdoId, username, passwordHash, `rss-${username}-token-123456`, now, now,
+  );
+  return db.get<{ id: number }>("SELECT id FROM users WHERE linuxdo_id = ?", linuxdoId)!.id;
+}
+
+test("auth：改密保留当前会话、踢掉其他会话并断开其 Push WS，被踢会话下次请求 401", async () => {
+  pushWs.resetPushWsForTests();
+  const now = new Date().toISOString();
+  db.run("DELETE FROM sessions");
+  const userId = seedUser(777101, "pwd_dual_device", await pw.hashPassword("OldPass12345"), now);
+  seedSession("sid-pwd-a", userId, now);
+  seedSession("sid-pwd-b", userId, now);
+  let otherClosed = false;
+  pushWs.registerPushConnection(userId, { send: () => {}, close: () => { otherClosed = true; } }, "sid-pwd-b");
+
+  const res = await app.request("/api/auth/password/set", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: "radar_session=sid-pwd-a" },
+    body: JSON.stringify({ currentPassword: "OldPass12345", newPassword: "NewPass12345" }),
+  });
+  const body = (await res.json()) as { ok?: boolean; revokedSessions?: number; error?: string };
+  assert.equal(res.status, 200, body.error);
+  assert.equal(body.revokedSessions, 1);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE id = 'sid-pwd-a'")!.n, 1, "当前会话保留");
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE id = 'sid-pwd-b'")!.n, 0, "其他会话被删");
+  assert.equal(otherClosed, true, "另一端的 Push WS 立即断开");
+
+  const other = await app.request("/api/me/overview", { headers: { cookie: "radar_session=sid-pwd-b" } });
+  assert.equal(other.status, 401, "被踢会话下次请求立即 401");
+  const self = await app.request("/api/me/overview", { headers: { cookie: "radar_session=sid-pwd-a" } });
+  assert.equal(self.status, 200, "当前会话仍可用");
+  pushWs.resetPushWsForTests();
+});
+
+test("admin：重置密码默认踢掉全部会话，revokeSessions:false 保留；越权请求 401", async () => {
+  pushWs.resetPushWsForTests();
+  const now = new Date().toISOString();
+  db.run("DELETE FROM sessions");
+  const userId = seedUser(777102, "admin_reset_target", null, now);
+  const seedTwo = () => {
+    seedSession("sid-reset-1", userId, now);
+    seedSession("sid-reset-2", userId, now);
+  };
+  seedTwo();
+  let closed = 0;
+  pushWs.registerPushConnection(userId, { send: () => {}, close: () => { closed += 1; } }, "sid-reset-1");
+
+  // 越权：普通会话 cookie 不能调用管理重置
+  const anon = await app.request(`/api/admin/users/${userId}/password`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: "radar_session=sid-reset-1" },
+    body: JSON.stringify({ password: "HackedPass123" }),
+  });
+  assert.equal(anon.status, 401);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", userId)!.n, 2, "越权请求不影响会话");
+
+  const res = await app.request(`/api/admin/users/${userId}/password`, {
+    method: "POST",
+    headers: jsonAdmin,
+    body: JSON.stringify({}),
+  });
+  const body = (await res.json()) as { ok?: boolean; password?: string; revokedSessions?: number; error?: string };
+  assert.equal(res.status, 200, body.error);
+  assert.equal(body.revokedSessions, 2);
+  assert.ok(body.password && body.password.length === 12);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", userId)!.n, 0);
+  assert.equal(closed, 1, "重置后 Push WS 断开");
+  const after = await app.request("/api/me/overview", { headers: { cookie: "radar_session=sid-reset-1" } });
+  assert.equal(after.status, 401);
+
+  seedTwo();
+  const keep = await app.request(`/api/admin/users/${userId}/password`, {
+    method: "POST",
+    headers: jsonAdmin,
+    body: JSON.stringify({ password: "AnotherPass123", revokeSessions: false }),
+  });
+  const keepBody = (await keep.json()) as { revokedSessions?: number };
+  assert.equal(keep.status, 200);
+  assert.equal(keepBody.revokedSessions, 0);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", userId)!.n, 2);
+  pushWs.resetPushWsForTests();
+});
+
+test("admin：revoke-sessions 踢掉目标用户会话并断开 WS，不影响其他用户；越权与非法参数边界", async () => {
+  pushWs.resetPushWsForTests();
+  const now = new Date().toISOString();
+  db.run("DELETE FROM sessions");
+  const targetId = seedUser(777103, "revoke_target", null, now);
+  const bystanderId = seedUser(777104, "revoke_bystander", null, now);
+  seedSession("sid-rv-1", targetId, now);
+  seedSession("sid-rv-2", targetId, now);
+  seedSession("sid-rv-other", bystanderId, now);
+  let targetClosed = 0;
+  let bystanderClosed = false;
+  pushWs.registerPushConnection(targetId, { send: () => {}, close: () => { targetClosed += 1; } }, "sid-rv-1");
+  pushWs.registerPushConnection(bystanderId, { send: () => {}, close: () => { bystanderClosed = true; } }, "sid-rv-other");
+
+  const anon = await app.request(`/api/admin/users/${targetId}/revoke-sessions`, { method: "POST" });
+  assert.equal(anon.status, 401);
+
+  const bad = await app.request("/api/admin/users/abc/revoke-sessions", { method: "POST", headers: ADMIN_AUTH });
+  assert.equal(bad.status, 400);
+  const missing = await app.request("/api/admin/users/999999/revoke-sessions", { method: "POST", headers: ADMIN_AUTH });
+  assert.equal(missing.status, 404);
+
+  const res = await app.request(`/api/admin/users/${targetId}/revoke-sessions`, { method: "POST", headers: ADMIN_AUTH });
+  const body = (await res.json()) as { ok?: boolean; revokedSessions?: number };
+  assert.equal(res.status, 200);
+  assert.equal(body.revokedSessions, 2);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", targetId)!.n, 0);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", bystanderId)!.n, 1, "其他用户会话不受影响");
+  assert.equal(targetClosed, 1);
+  assert.equal(bystanderClosed, false);
+  pushWs.resetPushWsForTests();
+});
+
+test("admin：DELETE 用户级联清理会话与推送配置并断开 WS；越权与不存在边界", async () => {
+  pushWs.resetPushWsForTests();
+  const now = new Date().toISOString();
+  db.run("DELETE FROM sessions");
+  const userId = seedUser(777105, "delete_target", null, now);
+  seedSession("sid-del-1", userId, now);
+  db.run("INSERT INTO user_push_configs (user_id, updated_at) VALUES (?, ?)", userId, now);
+  let closed = false;
+  pushWs.registerPushConnection(userId, { send: () => {}, close: () => { closed = true; } }, "sid-del-1");
+
+  const anon = await app.request(`/api/admin/users/${userId}`, { method: "DELETE" });
+  assert.equal(anon.status, 401);
+  assert.ok(db.get<{ id: number }>("SELECT id FROM users WHERE id = ?", userId), "越权请求不删除用户");
+
+  const res = await app.request(`/api/admin/users/${userId}`, { method: "DELETE", headers: ADMIN_AUTH });
+  assert.equal(res.status, 200);
+  assert.equal(db.get<{ id: number }>("SELECT id FROM users WHERE id = ?", userId), undefined);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", userId)!.n, 0);
+  assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM user_push_configs WHERE user_id = ?", userId)!.n, 0);
+  assert.equal(closed, true);
+
+  const again = await app.request(`/api/admin/users/${userId}`, { method: "DELETE", headers: ADMIN_AUTH });
+  assert.equal(again.status, 404);
+  const bad = await app.request("/api/admin/users/0", { method: "DELETE", headers: ADMIN_AUTH });
+  assert.equal(bad.status, 400);
+  pushWs.resetPushWsForTests();
+});
+
+test("admin：用户列表返回当前活跃会话数（过期会话不计）", async () => {
+  const now = new Date().toISOString();
+  db.run("DELETE FROM sessions");
+  const userId = seedUser(777106, "active_session_user", null, now);
+  seedSession("sid-as-1", userId, now);
+  seedSession("sid-as-2", userId, now);
+  db.run("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES ('sid-as-expired', ?, ?, ?)", userId, "2000-01-01T00:00:00.000Z", now);
+
+  const res = await app.request("/api/admin/users?q=active_session_user", { headers: ADMIN_AUTH });
+  const body = (await res.json()) as { users?: { id: number; active_sessions: number }[] };
+  assert.equal(res.status, 200);
+  const row = body.users?.find((u) => u.id === userId);
+  assert.ok(row);
+  assert.equal(row.active_sessions, 2);
+});

@@ -69,10 +69,12 @@ export function AccountPanel({ boot }: { boot: Bootstrap }) {
         {hasPassword
           ? t("已设置密码：之后可以用「账号 / 密码」登录，不依赖第三方授权。修改需要先验证当前密码。")
           : t("还没有设置密码。设置后你会多一种登录方式；OAuth 账号第一次设置不需要旧密码。")}
+        {" "}
+        {t("修改或设置密码后，其他设备上的登录会立即退出。")}
       </p>
 
       {error && <p role="alert" className="rounded-md border border-alert-border bg-alert-subtle px-3 py-2 text-[12px] text-alert">{error}</p>}
-      {done && !error && <p role="status" className="rounded-md border border-ink-200 bg-surface-hover px-3 py-2 text-[12px] text-deal">{t("密码已保存")}</p>}
+      {done && !error && <p role="status" className="rounded-md border border-ink-200 bg-surface-hover px-3 py-2 text-[12px] text-deal">{t("密码已保存，其他设备已退出登录")}</p>}
 
       <form
         className="grid gap-2 sm:grid-cols-3"

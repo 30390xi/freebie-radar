@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   Ticket,
   Users,
+  LogOut,
+  Trash2,
 } from "lucide-react";
 import { getToken } from "../lib/auth.ts";
 import { t } from "../lib/i18n.ts";
@@ -51,6 +53,7 @@ type AdminUser = {
   hidden: number;
   starred: number;
   push_enabled: number;
+  active_sessions: number;
 };
 
 type FeedToken = { token: string; source: "env" | "settings"; loginRequired: boolean; url: string };
@@ -130,18 +133,20 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const [localName, setLocalName] = useState("");
   const [localPass, setLocalPass] = useState("");
   const [resetFor, setResetFor] = useState<number | null>(null);
+  const [resetRevoke, setResetRevoke] = useState(true);
   const [resetPass, setResetPass] = useState("");
   const [issued, setIssued] = useState<string | null>(null);
   const [maxUsersDraft, setMaxUsersDraft] = useState("");
   const [userQuery, setUserQuery] = useState("");
   const [userStatus, setUserStatus] = useState<"all" | "active" | "disabled">("all");
+  const [userProvider, setUserProvider] = useState<"all" | "local" | "github" | "linuxdo">("all");
   const [userPage, setUserPage] = useState(0);
   const [userTotal, setUserTotal] = useState(0);
   const [onboardingTitle, setOnboardingTitle] = useState("");
   const [onboardingContent, setOnboardingContent] = useState("");
   const [confirmInvite, setConfirmInvite] = useState<Invite | null>(null);
   const [confirmBan, setConfirmBan] = useState<AdminUser | null>(null);
-
+  const [confirmDelete, setConfirmDelete] = useState<AdminUser | null>(null);
   const notify = useCallback((m: string) => {
     setMsg(m);
     setTimeout(() => setMsg(null), 2600);
@@ -192,13 +197,14 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
     const q = userQuery.trim();
     if (q) params.set("q", q);
     if (userStatus !== "all") params.set("disabled", userStatus === "disabled" ? "1" : "0");
+    if (userProvider !== "all") params.set("provider", userProvider);
     const res = await fetch("/api/admin/users?" + params.toString(), { headers: authHeaders() });
     if (!res.ok || seq !== usersReq.current) return;
     const data = (await res.json().catch(() => ({}))) as { users?: AdminUser[]; total?: number };
     if (seq !== usersReq.current) return;
     setUsers(data.users ?? []);
     setUserTotal(data.total ?? 0);
-  }, [userPage, userQuery, userStatus]);
+  }, [userPage, userQuery, userStatus, userProvider]);
 
   useEffect(() => {
     const timer = setTimeout(() => void fetchUsers(), 250);
@@ -235,8 +241,15 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
 
   const deleteInvite = async (v: Invite) => {
     const res = await fetch("/api/admin/invites/" + v.id, { method: "DELETE", headers: authHeaders() });
-    if (res.ok) setInvites(((await res.json()) as { codes: Invite[] }).codes);
+    const data = (await res.json().catch(() => ({}))) as { codes?: Invite[]; error?: string };
+    if (!res.ok) return notify(data.error ?? t("删除失败"));
+    if (data.codes) setInvites(data.codes);
     setConfirmInvite(null);
+  };
+
+  const backPageIfLast = (removed: boolean) => {
+    if (removed && users.length === 1 && userPage > 0) setUserPage(userPage - 1);
+    else void fetchUsers();
   };
 
   const toggleUserDisabled = async (u: AdminUser) => {
@@ -245,11 +258,28 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
       headers: jsonAuth(),
       body: JSON.stringify({ disabled: u.disabled !== 1 }),
     });
-    if (res.ok) {
-      setConfirmBan(null);
-      notify(u.disabled === 1 ? t("已解封") : t("已封禁"));
-      void fetchUsers();
-    }
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok) return notify(data.error ?? t("操作失败"));
+    setConfirmBan(null);
+    notify(u.disabled === 1 ? t("已解封") : t("已封禁"));
+    backPageIfLast(u.disabled !== 1 && userStatus === "active");
+  };
+
+  const revokeUserSessions = async (u: AdminUser) => {
+    const res = await fetch("/api/admin/users/" + u.id + "/revoke-sessions", { method: "POST", headers: authHeaders() });
+    const data = (await res.json().catch(() => ({}))) as { revokedSessions?: number; error?: string };
+    if (!res.ok) return notify(data.error ?? t("操作失败"));
+    notify(t("已踢下线"));
+    void fetchUsers();
+  };
+
+  const deleteUser = async (u: AdminUser) => {
+    const res = await fetch("/api/admin/users/" + u.id, { method: "DELETE", headers: authHeaders() });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok) return notify(data.error ?? t("删除失败"));
+    setConfirmDelete(null);
+    notify(t("已删除用户"));
+    backPageIfLast(true);
   };
 
   const runCheck = async () => {
@@ -608,13 +638,26 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
             <option value="active">{t("正常")}</option>
             <option value="disabled">{t("已封禁")}</option>
           </select>
+          <select
+            value={userProvider}
+            onChange={(e) => {
+              setUserProvider(e.target.value as "all" | "local" | "github" | "linuxdo");
+              setUserPage(0);
+            }}
+            className="rounded-lg border border-ink-200 bg-surface px-2 py-1.5 text-[12px] text-ink-900 outline-none focus:border-accent"
+          >
+            <option value="all">{t("全部来源")}</option>
+            <option value="local">{t("本地")}</option>
+            <option value="github">GitHub</option>
+            <option value="linuxdo">LINUX DO</option>
+          </select>
           <span className="text-ink-500">{t("共 {n} 位用户", { n: userTotal })}</span>
         </div>
 
         <div className="max-h-[280px] divide-y divide-ink-100 overflow-auto rounded-lg border border-ink-200">
           {users.length === 0 && (
             <div className="px-3 py-6 text-center text-[12px] text-ink-500">
-              {userQuery.trim() || userStatus !== "all" ? t("没有匹配的用户") : t("还没有用户")}
+              {userQuery.trim() || userStatus !== "all" || userProvider !== "all" ? t("没有匹配的用户") : t("还没有用户")}
             </div>
           )}
           {users.map((u) => (
@@ -628,6 +671,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
               <span className="text-ink-500">
                 {t("收藏 {starred} · 关闭 {hidden}", { starred: u.starred, hidden: u.hidden })} {u.push_enabled === 1 ? t("· 个人推送") : ""}
               </span>
+              <span className="rounded bg-ink-100 px-1.5 py-0.5 text-ink-600">{t("活跃会话 {n}", { n: u.active_sessions })}</span>
               <span className="text-ink-400">{t("最近 {date}", { date: u.last_login_at.slice(0, 10) })}</span>
               {u.disabled === 1 && <span className="rounded bg-alert-subtle px-1.5 py-0.5 text-alert">{t("已封禁")}</span>}
               <button
@@ -636,10 +680,25 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                   setResetFor(resetFor === u.id ? null : u.id);
                   setResetPass("");
                   setIssued(null);
+                  setResetRevoke(true);
                 }}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-ink-600 hover:bg-ink-100"
               >
                 <KeyRound size={11} /> {t("重置密码")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void revokeUserSessions(u)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-ink-600 hover:bg-ink-100"
+              >
+                <LogOut size={11} /> {t("踢下线")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(u)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-alert hover:bg-ink-100"
+              >
+                <Trash2 size={11} /> {t("删除用户")}
               </button>
               <button
                 type="button"
@@ -658,6 +717,10 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                     maxLength={128}
                     className="w-[220px] rounded border border-ink-200 bg-surface px-2 py-1 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
                   />
+                  <label className="inline-flex items-center gap-1 text-[12px] text-ink-700">
+                    <input type="checkbox" checked={resetRevoke} onChange={(e) => setResetRevoke(e.target.checked)} />
+                    {t("重置后强制下线")}
+                  </label>
                   <button
                     type="button"
                     disabled={busy !== null}
@@ -667,11 +730,11 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                         const res = await fetch("/api/admin/users/" + u.id + "/password", {
                           method: "POST",
                           headers: jsonAuth(),
-                          body: JSON.stringify(resetPass ? { password: resetPass } : {}),
+                          body: JSON.stringify({ ...(resetPass ? { password: resetPass } : {}), revokeSessions: resetRevoke }),
                         });
-                        const data = (await res.json().catch(() => ({}))) as { password?: string; error?: string };
+                        const data = (await res.json().catch(() => ({}))) as { password?: string; revokedSessions?: number; error?: string };
                         if (!res.ok) return notify(data.error ?? t("重置失败"));
-                        setIssued(data.password ?? t("已重置，旧密码立即失效"));
+                        setIssued(data.password ?? (data.revokedSessions ? t("已重置，该用户的其他会话已退出") : t("已重置，旧密码立即失效")));
                         setResetPass("");
                       } finally {
                         setBusy(null);
@@ -984,6 +1047,29 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
               >
                 {t("确认封禁")}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {confirmDelete && (
+        <Dialog label={t("删除用户")} onClose={() => setConfirmDelete(null)} className="max-w-[380px]">
+          <div className="panel space-y-3 p-4 text-[13px]">
+            <p className="text-ink-800">{t("删除 {name}？会连同其收藏、推送配置、会话等全部数据一起删除，无法恢复。", { name: confirmDelete.name ?? confirmDelete.username })}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteUser(confirmDelete)}
+                className="rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
+              >
+                {t("确认删除")}
               </button>
             </div>
           </div>
