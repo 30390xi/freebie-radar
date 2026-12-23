@@ -69,10 +69,63 @@ function normalizeBotUserId(userId: number | null | undefined): number | null {
   return userId;
 }
 
-export function listBotTokens(): BotTokenView[] {
-  return all<BotTokenRow>(
-    "SELECT id, name, token_hash, token_mask, user_id, created_at, revoked_at, last_used_at FROM bot_tokens ORDER BY id DESC",
-  ).map(toView);
+/** 管理端全局审计；传 userId 时只看该用户的凭证。 */
+export function listBotTokens(userId?: number | null): BotTokenView[] {
+  const rows =
+    userId === undefined || userId === null
+      ? all<BotTokenRow>(
+          "SELECT id, name, token_hash, token_mask, user_id, created_at, revoked_at, last_used_at FROM bot_tokens ORDER BY id DESC",
+        )
+      : all<BotTokenRow>(
+          "SELECT id, name, token_hash, token_mask, user_id, created_at, revoked_at, last_used_at FROM bot_tokens WHERE user_id = ? ORDER BY id DESC",
+          userId,
+        );
+  return rows.map(toView);
+}
+
+/** 单用户自助签发：只返回自己的凭证，绝不暴露别人的。 */
+export function listUserBotTokens(userId: number): BotTokenView[] {
+  return listBotTokens(userId);
+}
+
+/** 单用户自助签发的有效（未撤销）token 上限 */
+export const MAX_ACTIVE_BOT_TOKENS_PER_USER = 3;
+
+export function countActiveBotTokensForUser(userId: number): number {
+  return (
+    get<{ n: number }>("SELECT COUNT(*) AS n FROM bot_tokens WHERE user_id = ? AND revoked_at IS NULL", userId)?.n ?? 0
+  );
+}
+
+export type CreateUserBotTokenResult =
+  | { ok: true; token: string; view: BotTokenView }
+  | { ok: false; reason: "limit"; limit: number };
+
+/** 自助创建：强制绑定到调用者本人，受单用户有效 token 上限约束（超限由 HTTP 层回 409）。 */
+export function createUserBotToken(name: string, userId: number): CreateUserBotTokenResult {
+  if (countActiveBotTokensForUser(userId) >= MAX_ACTIVE_BOT_TOKENS_PER_USER) {
+    return { ok: false, reason: "limit", limit: MAX_ACTIVE_BOT_TOKENS_PER_USER };
+  }
+  const created = createBotToken(name, userId);
+  return { ok: true, token: created.token, view: created.view };
+}
+
+/** 自助撤销：只允许撤销自己的 token；不存在、已撤销或属于他人都返回 false（HTTP 层一律 404）。 */
+export function revokeUserBotToken(id: number, userId: number): boolean {
+  const res = run(
+    "UPDATE bot_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    new Date().toISOString(),
+    id,
+    userId,
+  );
+  return Number(res.changes) === 1;
+}
+
+/** 自助轮换：只允许轮换自己的 token；不存在、已撤销或属于他人都返回 null（HTTP 层一律 404）。 */
+export function rotateUserBotToken(id: number, userId: number): { token: string; view: BotTokenView } | null {
+  const owned = get<{ id: number }>("SELECT id FROM bot_tokens WHERE id = ? AND user_id = ?", id, userId);
+  if (!owned) return null;
+  return rotateBotToken(id);
 }
 
 export function createBotToken(name = "", userId: number | null = null): { token: string; view: BotTokenView } {

@@ -22,6 +22,11 @@ import {
   revokeBotToken,
   rotateBotToken,
   updateBotTokenUser,
+  listUserBotTokens,
+  createUserBotToken,
+  revokeUserBotToken,
+  rotateUserBotToken,
+  type BotTargetResolution,
 } from "./bot-token.ts";
 import { listBotItems } from "./bot-items.ts";
 import { registerSecurity, registerPublicCache, limitUserAction, adminHostAllowed, clientAddress } from "./security.ts";
@@ -4053,6 +4058,48 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     return c.json({ logs: userPushLogs(userId, limit) });
   });
 
+  /* ---- 个人 Bot token 自助管理：/api/me/* 已由中间件强制登录 + personalSuspended 拦截 ---- */
+  app.get("/api/me/bot-tokens", (c) => {
+    const userId = currentUserId(c);
+    const limited = limitUserAction(c, userId, "bot-tokens-list", 60, 60_000);
+    if (limited) return limited;
+    return c.json({ tokens: listUserBotTokens(userId) });
+  });
+
+  app.post("/api/me/bot-tokens", async (c) => {
+    const userId = currentUserId(c);
+    const limited = limitUserAction(c, userId, "bot-tokens-write", 10, 60_000);
+    if (limited) return limited;
+    const body = await jsonObject<{ name?: string }>(c);
+    const created = createUserBotToken(typeof body.name === "string" ? body.name : "", userId);
+    if (!created.ok) {
+      return c.json({ error: `每个用户最多保留 ${created.limit} 个有效 Bot token，请先撤销不用的凭证`, limit: created.limit }, 409);
+    }
+    // 明文只在这一次响应里出现；之后列表只能看到掩码。
+    return c.json({ token: created.token, view: created.view }, 201);
+  });
+
+  app.post("/api/me/bot-tokens/:id/rotate", (c) => {
+    const userId = currentUserId(c);
+    const limited = limitUserAction(c, userId, "bot-tokens-write", 10, 60_000);
+    if (limited) return limited;
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "凭证 id 无效" }, 400);
+    const rotated = rotateUserBotToken(id, userId);
+    if (!rotated) return c.json({ error: "凭证不存在或已撤销" }, 404);
+    return c.json({ token: rotated.token, view: rotated.view });
+  });
+
+  app.post("/api/me/bot-tokens/:id/revoke", (c) => {
+    const userId = currentUserId(c);
+    const limited = limitUserAction(c, userId, "bot-tokens-write", 10, 60_000);
+    if (limited) return limited;
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "凭证 id 无效" }, 400);
+    if (!revokeUserBotToken(id, userId)) return c.json({ error: "凭证不存在或已撤销" }, 404);
+    return c.json({ ok: true });
+  });
+
   /* ================================================================== *
    * 站长管理：访问控制 / 邀请码 / 用户 / 公告 / 版本更新
    * 全部要求 isAdmin（ADMIN_TOKEN），OAuth 登录不构成管理权限
@@ -4589,6 +4636,13 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
     return c.json({ error: `该 Bot token 未绑定用户，无法${actionLabel}（请在管理区绑定 userId）` }, 400);
   }
 
+  /** 绑定用户的 bot token 按 userId 共享频率配额（与网页限流同一个 WindowLimiter），防单个 Bot 拖垮公开站 */
+  const BOT_USER_REQUESTS_PER_MINUTE = 120;
+  function botUserQuotaReject(c: Context, target: BotTargetResolution): Response | null {
+    if (!target.ok || target.userId <= 0) return null;
+    return limitUserAction(c, target.userId, "bot-api", BOT_USER_REQUESTS_PER_MINUTE, 60_000);
+  }
+
   app.get("/api/bot/items", (c) => {
     const bot = authenticateBot(c);
     if (!bot) return c.json({ error: "bot token 无效或已撤销" }, 401);
@@ -4596,6 +4650,8 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
     if (!target.ok && (target.reason === "user_disabled" || target.reason === "user_missing")) {
       return botTargetErrorResponse(c, target.reason, "拉取条目");
     }
+    const quota = botUserQuotaReject(c, target);
+    if (quota) return quota;
     const limit = c.req.query("limit");
     const after = c.req.query("after");
     const offset = c.req.query("offset");
@@ -4639,6 +4695,8 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
     if (!bot) return c.json({ error: "bot token 无效或已撤销" }, 401);
     const target = resolveBotTargetUserId(bot, siteMode);
     if (!target.ok) return botTargetErrorResponse(c, target.reason, "记录个人曝光");
+    const quota = botUserQuotaReject(c, target);
+    if (quota) return quota;
     if (target.userId > 0 && identityOf(c).personalSuspended) {
       return c.json({ error: "站点已暂停个人功能" }, 403);
     }
@@ -4674,6 +4732,8 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
         sourceClusterGates: [],
       });
     }
+    const quota = botUserQuotaReject(c, target);
+    if (quota) return quota;
     if (target.userId > 0 && identityOf(c).personalSuspended) {
       return c.json({ error: "站点已暂停个人功能" }, 403);
     }
@@ -4694,6 +4754,8 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
     if (!bot) return c.json({ error: "bot token 无效或已撤销" }, 401);
     const target = resolveBotTargetUserId(bot, siteMode);
     if (!target.ok) return botTargetErrorResponse(c, target.reason, "写入个人反馈");
+    const quota = botUserQuotaReject(c, target);
+    if (quota) return quota;
     const targetUserId = target.userId;
     if (targetUserId > 0 && identityOf(c).personalSuspended) {
       return c.json({ error: "站点已暂停个人功能" }, 403);
@@ -4746,7 +4808,15 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
   });
 
   /* ---- Bot token 管理：留在管理区，沿用 ADMIN_TOKEN 闸门 ---- */
-  app.get("/api/admin/bot-tokens", (c) => c.json({ tokens: listBotTokens() }));
+  app.get("/api/admin/bot-tokens", (c) => {
+    const raw = c.req.query("userId");
+    if (raw !== undefined && raw !== "") {
+      const uid = Number(raw);
+      if (!Number.isSafeInteger(uid) || uid <= 0) return c.json({ error: "userId 必须是正整数" }, 400);
+      return c.json({ tokens: listBotTokens(uid) });
+    }
+    return c.json({ tokens: listBotTokens() });
+  });
 
   app.post("/api/admin/bot-tokens", async (c) => {
     const body = await jsonObject<{ name?: string; userId?: number | null }>(c);

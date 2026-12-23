@@ -48,6 +48,21 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 
 轮换后 `id` 不变，便于追踪同一枚 bot 的审计轨迹；`lastUsedAt` 在轮换时清零。
 
+
+### 用户自助签发（`/api/me/bot-tokens`）
+
+公开站的登录用户可以在自己账号下自助签发 Bot token，不用等管理员代建。四个端点都要求登录会话（`radar_session` Cookie），站点暂停个人功能（`personalSuspended`）期间一律 `403`，并按用户限流（读 60 次/分钟、写 10 次/分钟，超限 `429` + `Retry-After`）。
+
+| 动作 | 请求 | 说明 |
+| --- | --- | --- |
+| 列出自己的 | `GET /api/me/bot-tokens` | 只返回 `userId = 当前登录用户` 的凭证掩码与元数据（`lastUsedAt` / `revoked` / `revokedAt`），不含摘要/明文 |
+| 新建 | `POST /api/me/bot-tokens` | 请求体 `{"name":"我的 QQ 机器人"}`；强制绑定到当前登录用户（请求体里的 `userId` 会被忽略），明文 `token` 只在这次响应返回；每个用户最多保留 **3 个有效（未撤销）token**，超限返回 `409` |
+| 轮换 | `POST /api/me/bot-tokens/:id/rotate` | 只能操作自己的凭证；旧 token 当场失效，新 token 明文只返回这一次；已撤销或不属于自己返回 `404` |
+| 撤销 | `POST /api/me/bot-tokens/:id/revoke` | 只能操作自己的凭证；首次 `200 {"ok":true}`，重复撤销或已撤销返回 `404` |
+
+越权操作他人的 token（轮换/撤销）一律返回 `404`，与「凭证不存在」不可区分，不泄露凭证是否存在。
+
+管理区 `GET /api/admin/bot-tokens` 仍是站长全局审计与代管入口，支持 `?userId=<id>` 按用户筛选（非法值返回 `400`）；`POST /api/admin/bot-tokens`、`PATCH /api/admin/bot-tokens/:id`、`revoke`、`rotate` 的管理员语义与 200/404 口径不变。
 ---
 
 ## 2. 端点
@@ -56,6 +71,8 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 
 鉴权：`Authorization: Bearer <bot token>`。缺 token / token 错 / 已撤销 → `401`。
 
+
+**单用户频率配额**：绑定用户的 bot token 按 `userId` 共享 **120 次/分钟**（`/api/bot/*` 各端点合并计数，与网页限流共用同一个限流器），超限返回 `429` + `Retry-After`；未绑定 token 不占用户配额，只受全站按 IP 的读写限流约束。
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `limit` | number | 20 | 本页条数，1–100（超出夹紧） |
