@@ -14,7 +14,8 @@ export type WebhookChannelType =
   | "bark"
   | "discord"
   | "serverchan"
-  | "wxpusher";
+  | "wxpusher"
+  | "pushme";
 
 export type WebhookChannelPreset = {
   key: WebhookChannelType;
@@ -71,6 +72,12 @@ export const WEBHOOK_CHANNEL_TYPES: readonly WebhookChannelPreset[] = [
     label: "WxPusher",
     hint: "appToken 填到校验密钥，模板里补 topicIds / uids",
     template: '{"appToken":"{{secret}}","content":"{{text}}","summary":"{{source}}","contentType":1,"topicIds":[],"uids":[]}',
+  },
+  {
+    key: "pushme",
+    label: "PushMe",
+    hint: "https://push.i-i.me，push_key 填校验密钥",
+    template: '{"push_key":"{{secret}}","title":"{{source}}","content":"{{text}}","type":"text"}',
   },
 ];
 

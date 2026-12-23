@@ -20,15 +20,16 @@
 | Discord | Discord Webhook | `{"content":"{{text}}","username":"{{source}}"}` | Discord 频道 Webhook URL |
 | Server酱 | Server酱³（JSON 推送接口） | `{"title":"{{source}}","desp":"{{text}}"}` | `https://<uid>.push.ft07.com/send/<sendkey>.send` |
 | WxPusher | WxPusher 应用消息 | `{"appToken":"{{secret}}","content":"{{text}}","summary":"{{source}}","contentType":1,"topicIds":[],"uids":[]}` | `https://wxpusher.zjiecode.com/api/send/message` |
+| PushMe | PushMe Android 通知客户端 | `{"push_key":"{{secret}}","title":"{{source}}","content":"{{text}}","type":"text"}` | `https://push.i-i.me` |
 
-WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{secret}}` 会替换成它；该字段仍会照常发送 `X-Radar-Secret` 请求头），并在模板里补上 `topicIds` 或 `uids` 再保存。Server酱 Turbo 版用的是表单编码，不在 JSON 通道内；要用 Server酱³ 的 JSON 接口。
+WxPusher 需要把 `appToken` 填进「校验密钥」字段（模板中的 `{{secret}}` 会替换成它；该字段仍会照常发送 `X-Radar-Secret` 请求头），并在模板里补上 `topicIds` 或 `uids` 再保存。PushMe 同样把 App 里获取的 `push_key` 填进「校验密钥」字段，地址填 `https://push.i-i.me` 即可；PushMe 兼容企微/钉钉/飞书机器人 JSON 格式，支持 `text` / `markdown` 等 `type`，需要其他展示形式时直接改模板。Server酱 Turbo 版用的是表单编码，不在 JSON 通道内；要用 Server酱³ 的 JSON 接口。
 
 ### 模板占位符与校验
 
 - `{{text}}`：本次推送的正文；
 - `{{source}}`：固定 `freebie-radar`；
 - `{{sentAt}}`：ISO 时间戳；
-- `{{secret}}`：保存的「校验密钥」，供 WxPusher 这类把凭据放在 body 里的接收端使用。
+- `{{secret}}`：保存的「校验密钥」，供 WxPusher、PushMe 这类把凭据放在 body 里的接收端使用。
 
 模板必须是合法 JSON 且根节点为对象，最多 4000 字；占位符只替换字符串值，最终统一由 `JSON.stringify` 转义，正文里的引号、反斜杠和换行不会破坏报文。保存时会校验模板合法性；投递失败会记进个人推送的最近一次失败原因。
 

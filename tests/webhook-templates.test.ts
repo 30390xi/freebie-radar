@@ -33,6 +33,12 @@ const EXPECTED: Record<string, Record<string, unknown>> = {
     topicIds: [],
     uids: [],
   },
+  pushme: {
+    push_key: "app-token",
+    title: "freebie-radar",
+    content: TEXT,
+    type: "text",
+  },
 };
 
 before(() => {
@@ -43,7 +49,7 @@ after(() => {
   closeDb();
 });
 
-test("渠道类型表覆盖 8 种接收端，预置模板格式化结果与接收端契约一致", () => {
+test("渠道类型表覆盖 9 种接收端，预置模板格式化结果与接收端契约一致", () => {
   assert.deepEqual(
     templates.WEBHOOK_CHANNEL_TYPES.map((item) => item.key),
     Object.keys(EXPECTED),
@@ -63,6 +69,18 @@ test("渠道类型表覆盖 8 种接收端，预置模板格式化结果与接�
       payload,
     );
   }
+});
+
+test("PushMe 预置模板将校验密钥映射为 push_key，正文特殊字符由 JSON.stringify 统一转义", () => {
+  const payload = templates.buildWebhookPayload(TEXT, { type: "pushme", secret: "pm-key-123" });
+  assert.deepEqual(JSON.parse(payload), {
+    push_key: "pm-key-123",
+    title: "freebie-radar",
+    content: TEXT,
+    type: "text",
+  });
+  assert.equal(templates.isWebhookChannelType("pushme"), true);
+  assert.equal(normalizeSettings({ webhookType: "pushme" }).webhookType, "pushme");
 });
 
 test("通用 JSON 与改造前的 {source,text,sentAt} 逐字节兼容，特殊字符不破坏 JSON", () => {

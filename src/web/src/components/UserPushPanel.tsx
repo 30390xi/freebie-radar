@@ -367,7 +367,7 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
                   autoComplete="new-password"
                   value={secretInput}
                   onChange={(e) => setSecretInput(e.target.value)}
-                  placeholder={t("会以 X-Radar-Secret 头发送；WxPusher 的 appToken 也填这里")}
+                  placeholder={t("会以 X-Radar-Secret 头发送；WxPusher 的 appToken、PushMe 的 push_key 也填这里")}
                   className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
                 />
               </label>
