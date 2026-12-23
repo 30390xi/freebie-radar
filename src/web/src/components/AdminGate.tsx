@@ -4,6 +4,31 @@ import { getToken, setToken, clearToken, verifyToken, ADMIN_AUTH_EVENT } from ".
 import { t } from "../lib/i18n.ts";
 
 /**
+ * 管理区登录状态条：由 App 提到所有 ADMIN_TABS 顶层渲染，
+ * 任何管理子页（#site/#ops/#ai/#bot 等）都能看到当前状态并退出管理区。
+ */
+export function AdminStatusBar({ onLogout }: { onLogout?: () => void }) {
+  return (
+    <div className="panel mb-3 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-600">
+        <ShieldCheck size={13} className="text-deal" /> {t("已登录管理区")}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          clearToken();
+          window.dispatchEvent(new CustomEvent(ADMIN_AUTH_EVENT, { detail: "logout" }));
+          onLogout?.();
+        }}
+        className="text-[12px] font-medium text-accent hover:underline"
+      >
+        {t("退出登录")}
+      </button>
+    </div>
+  );
+}
+
+/**
  * 管理区登录门：拦在 #/admin/* 前面。
  * 服务端没设 ADMIN_TOKEN 时直接放行（protectedMode=false）。
  */
@@ -43,7 +68,11 @@ export function AdminGate({
   }, [authChecked, protectedMode, onAuthChange, entryAllowed]);
 
   useEffect(() => {
-    const expire = () => { setAuthed(false); setError(t("管理凭据已失效，请重新登录")); onAuthChange?.(false); };
+    const expire = (event: Event) => {
+      setAuthed(false);
+      setError((event as CustomEvent<string>).detail === "logout" ? "" : t("管理凭据已失效，请重新登录"));
+      onAuthChange?.(false);
+    };
     window.addEventListener(ADMIN_AUTH_EVENT, expire);
     return () => window.removeEventListener(ADMIN_AUTH_EVENT, expire);
   }, [onAuthChange]);
@@ -54,28 +83,7 @@ export function AdminGate({
   if (!authChecked) return null;
   if (!protectedMode || authed) {
     return (
-      <div className="space-y-3">
-        {protectedMode && (
-          <div className="panel flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-600">
-              <ShieldCheck size={13} className="text-deal" /> {t("已登录管理区")}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                clearToken();
-                setAuthed(false);
-                onAuthChange?.(false);
-                setInput("");
-              }}
-              className="text-[12px] font-medium text-accent hover:underline"
-            >
-              {t("退出登录")}
-            </button>
-          </div>
-        )}
-        {children}
-      </div>
+      <div className="space-y-3">{children}</div>
     );
   }
 

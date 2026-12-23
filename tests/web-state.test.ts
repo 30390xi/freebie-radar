@@ -12,7 +12,7 @@ test("访客已关闭、收藏与已读视图互相联动，不把隐藏条目�
   assert.deepEqual(selectGuestItems(items, state, "all", true).map((i) => i.id), [3]);
 });
 
-test("fetch 仅向同源 API 附加管理 Token；Request 的其他头保留，错误凭据验证失败", async () => {
+test("fetch 仅向需要管理凭据的同源 API 附加管理 Token；公开 GET 与 /api/me/* 不附，Request 的其他头保留，错误凭据验证失败", async () => {
   const store = new Map<string, string>();
   Object.assign(globalThis, {
     sessionStorage: { getItem: (key: string) => store.get(key), setItem: (key: string, value: string) => store.set(key, value), removeItem: (key: string) => store.delete(key) },
@@ -30,8 +30,15 @@ test("fetch 仅向同源 API 附加管理 Token；Request 的其他头保留，�
   await mockWindow.fetch("/assets/a.js");
   assert.equal(calls.at(-1)!.headers.has("authorization"), false);
   await mockWindow.fetch(new Request("https://radar.example/api/items", { headers: { accept: "application/json", "x-test": "kept" } }));
-  assert.equal(calls.at(-1)!.headers.get("authorization"), "Bearer secret");
+  assert.equal(calls.at(-1)!.headers.has("authorization"), false, "公开 GET 不应附带管理 Bearer");
   assert.equal(calls.at(-1)!.headers.get("x-test"), "kept");
+  await mockWindow.fetch(new Request("https://radar.example/api/me/preferences", { method: "PATCH", headers: { accept: "application/json", "x-test": "kept" } }));
+  assert.equal(calls.at(-1)!.headers.has("authorization"), false, "/api/me/* 不应附带管理 Bearer");
+  assert.equal(calls.at(-1)!.headers.get("x-test"), "kept");
+  await mockWindow.fetch("/api/admin/overview");
+  assert.equal(calls.at(-1)!.headers.get("authorization"), "Bearer secret");
+  await mockWindow.fetch("/api/self/items/1", { method: "PATCH" });
+  assert.equal(calls.at(-1)!.headers.get("authorization"), "Bearer secret");
   const original = globalThis.fetch;
   globalThis.fetch = mockWindow.fetch;
   try { assert.equal(await verifyToken("wrong"), false); }

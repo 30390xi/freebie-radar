@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { CompactRow, ItemCard, ItemDetailDrawer, QuickBlockModal } from "./components/ItemView.tsx";
 import { CommandPalette, ShortcutsDialog, type CommandItem } from "./components/CommandPalette.tsx";
-import { AdminGate } from "./components/AdminGate.tsx";
+import { AdminGate, AdminStatusBar } from "./components/AdminGate.tsx";
 import { LangSwitch } from "./components/LangSwitch.tsx";
 import { ThemeSwitch } from "./components/ThemeSwitch.tsx";
 import { GlassEffects, SlidingPill } from "./components/GlassEffects.tsx";
@@ -53,7 +53,7 @@ import { SearchPage } from "./components/SearchPage.tsx";
 import { FeedToolbar } from "./components/FeedToolbar.tsx";
 import { ActiveFilters, type FilterKey } from "./components/ActiveFilters.tsx";
 import { SourcePanel } from "./components/SourcePanel.tsx";
-import { ADMIN_AUTH_EVENT, getToken } from "./lib/auth.ts";
+import { ADMIN_AUTH_EVENT, adminAuthHeaders, adminItemReadHeaders, adminReadHeaders, getToken } from "./lib/auth.ts";
 import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedItemsUrl, feedPolicyLabels, feedStateReady, filtersAfterPresetSwitch, inheritedFilterLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, presetAfterSave, readFeedState, requestPreset, resyncPreset, shouldResyncUrl, tabChannels, writeFeedSearch, type FeedState } from "./lib/feedQuery.ts";
 import { configurationBase, configurationScope, readSearchState, readTab, readWorkspaceScope, searchUrl, tabUrl, type Tab, type WorkspaceScope } from "./lib/navigation.ts";
 import {
@@ -153,7 +153,7 @@ const SOURCE_LABEL: Record<string, string> = {
 let SOURCE_NAMES: Record<string, string> = { ...SOURCE_LABEL };
 const sourceName = (id: string) => SOURCE_NAMES[id] ?? SOURCE_LABEL[id] ?? id;
 
-function useApi<T>(url: string | null, scope = ""): { data: T | null; loading: boolean; error: string | null; reload: () => void; update: (updater: (current: T | null) => T | null) => void } {
+function useApi<T>(url: string | null, scope = "", withAdminAuth = false): { data: T | null; loading: boolean; error: string | null; reload: () => void; update: (updater: (current: T | null) => T | null) => void } {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(Boolean(url));
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +175,12 @@ function useApi<T>(url: string | null, scope = ""): { data: T | null; loading: b
     }
     const ac = new AbortController();
     setLoading(true);
-    fetch(url, { signal: ac.signal, cache: nonce > 0 ? "no-cache" : "default" })
+    const adminHeaders = adminReadHeaders(withAdminAuth);
+    fetch(url, {
+      signal: ac.signal,
+      cache: nonce > 0 ? "no-cache" : "default",
+      ...(adminHeaders ? { headers: adminHeaders } : {}),
+    })
       .then(async (r) => {
         if (!r.ok) {
           const body = await r.json().catch(() => ({})) as { error?: string };
@@ -194,7 +199,7 @@ function useApi<T>(url: string | null, scope = ""): { data: T | null; loading: b
       })
       .finally(() => { if (!ac.signal.aborted) setLoading(false); });
     return () => ac.abort();
-  }, [url, nonce, key]);
+  }, [url, nonce, key, withAdminAuth]);
 
   return { data: url && loadedKey === key ? data : null, loading: Boolean(url) && (loading || loadedKey !== key), error: url && loadedKey === key ? error : null, reload, update };
 }
@@ -815,7 +820,7 @@ export function App() {
   }, []);
   const identityScope = `${me?.id ?? "guest"}:${adminReady}`;
   // 频道配置没回来之前不取数：未知/过期的 preset 交给服务端会退化成全站流，见 feedStateReady。
-    const stats = useApi<Stats>(feedReady && !wallMode ? (statsQuery ? `/api/stats?${statsQuery}` : "/api/stats") : null, identityScope);
+    const stats = useApi<Stats>(feedReady && !wallMode ? (statsQuery ? `/api/stats?${statsQuery}` : "/api/stats") : null, identityScope, adminReady);
   // 游客态「已关闭 / 已收藏」两个固定视图由服务端按 ids 返回：ids 的截断口径收在 lib/guestFilter.ts，
   // 与下面「已关闭 N」那次探针请求共用同一批 id，否则计数和列表用的不是同一批数据。
   const guestIds = guestMode && (preset === "starred" || preset === "hidden")
@@ -825,7 +830,7 @@ export function App() {
   // 不能在这里重新 buildFeedQuery —— 那会让 since 每次渲染都变、请求串持续触发重发（S5）。
   // 两边合并：上游的登录墙门禁（feedReady && !wallMode）+ 本分支的可用性判定（canPersonalize）。
   // canPersonalize 在公开站等价于 Boolean(me)，自建站恒为真 —— 否则自建站永远不发 personal=1。
-  const items = useApi<{ total: number; items: Item[]; personal?: FeedPersonalMeta }>(feedItemsUrl(feedReady && !wallMode, query, guestIds + personalizeQueryFlag(sort, personalSort, canPersonalize)), identityScope);
+  const items = useApi<{ total: number; items: Item[]; personal?: FeedPersonalMeta }>(feedItemsUrl(feedReady && !wallMode, query, guestIds + personalizeQueryFlag(sort, personalSort, canPersonalize)), identityScope, adminReady);
   // 「已关闭 N」与列表同源：游客态单独问一次 hidden 视图的 total —— 服务端只数 status='active'、
   // 未删除、且通过游客可见性过滤的行，而 localStorage 里的 id 是历史累积（含已下线 / 已删除的）。
   // 正在看「已关闭」时直接用列表那次请求（同一个 URL），不重复发。
@@ -844,7 +849,7 @@ export function App() {
   const canConfigure = Boolean(rulesBase);
   const configScopeKey = identityScope + ":" + effectiveScope;
   const subs = useApi<{ subscriptions: Subscription[] }>(rulesBase ? rulesBase + "/subscriptions" : null, configScopeKey);
-    const sources = useApi<{ sources: Source[] }>(wallMode ? null : "/api/sources", identityScope);
+    const sources = useApi<{ sources: Source[] }>(wallMode ? null : "/api/sources", identityScope, adminReady);
   const runs = useApi<{ runs: Run[] }>(adminReady ? "/api/runs?limit=40" : null);
   const blockRules = useApi<{ rules: BlockRule[]; totalBlocked: number; presets: BlockPreset[] }>(
     rulesBase ? rulesBase + "/block-rules" : null,
@@ -1119,7 +1124,12 @@ export function App() {
     if (!detailId) return;
     const ac = new AbortController();
     setDetailLoading(true); setDetailError(null);
-    fetch(`/api/items/${detailId}${detailPersonalSuffix}`, { signal: ac.signal }).then(async (res) => {
+    const detailHeaders = adminItemReadHeaders(adminReady, detail?.status);
+    fetch(`/api/items/${detailId}${detailPersonalSuffix}`, {
+      signal: ac.signal,
+      // 待复核等非 active 条目的详情只对管理员开放：公开 GET 默认不带 Bearer，管理员打开时显式附带。
+      ...(detailHeaders ? { headers: detailHeaders } : {}),
+    }).then(async (res) => {
       if (!res.ok) throw new Error(t("详情加载失败，请重试"));
       return await res.json() as Item;
     }).then((full) => {
@@ -1133,7 +1143,7 @@ export function App() {
     }).catch((err: unknown) => { if (!ac.signal.aborted) setDetailError(String(err)); })
       .finally(() => { if (!ac.signal.aborted) setDetailLoading(false); });
     return () => ac.abort();
-  }, [detailId, detailNonce, detailPersonalSuffix]);
+  }, [detailId, detailNonce, detailPersonalSuffix, adminReady, detail?.status]);
 
   const patch = useCallback(
     async (id: number, body: Record<string, unknown>) => {
@@ -1187,7 +1197,8 @@ export function App() {
       // 只有当前在日报页时才真的发请求（用户不在该 tab 时 url 为 null，reload 只会推高 nonce）。
       if (tab === "digest") digestDetail.reload();
       if (detail && detail.id === id) {
-        const detailRes = await fetch(`/api/items/${id}${detailPersonalSuffix}`);
+        const detailHeaders = adminReadHeaders(adminReady);
+        const detailRes = await fetch(`/api/items/${id}${detailPersonalSuffix}`, detailHeaders ? { headers: detailHeaders } : undefined);
         if (detailRes.ok) {
           const next = (await detailRes.json()) as Item;
           setDetail((current) =>
@@ -1198,7 +1209,7 @@ export function App() {
         }
       }
     },
-    [items, stats, detail, guestMode, me, syncGuest, notify, bootData, digestDetail, tab, adminGateActive, personalStateReady, detailPersonalSuffix],
+    [items, stats, detail, guestMode, me, syncGuest, notify, bootData, digestDetail, tab, adminGateActive, personalStateReady, detailPersonalSuffix, adminReady],
   );
 
   const addRule = useCallback(
@@ -1887,6 +1898,9 @@ export function App() {
         {/* 主内容区 */}
         <main className={tab === "feed" ? "workspace-content min-w-0 flex-1" : "workspace-content min-w-0 flex-1 px-3.5 py-3.5 sm:px-6 sm:py-5"}>
           {/* 懒加载的面板首次进入时给一个轻量占位，避免整页闪白 */}
+          {(ADMIN_TABS.has(tab) || tab === "admin") && protectedMode && adminReady && (
+            <AdminStatusBar onLogout={() => setAdminAuthed(false)} />
+          )}
           {(ADMIN_TABS.has(tab) || tab === "admin") && <WorkspaceScopeBar
             scope={tab === "rules" || tab === "push" ? effectiveScope : "site"}
             subject={tab === "rules" ? "rules" : tab === "push" ? "push" : "admin"}
@@ -2464,7 +2478,7 @@ export function App() {
                   return;
                 }
                 try {
-                  const res = await fetch(`/api/items/${id}${detailPersonalSuffix}`);
+                  const res = await fetch(`/api/items/${id}${detailPersonalSuffix}`, adminReady ? { headers: adminAuthHeaders() } : undefined);
                   if (res.ok) {
                     const item = (await res.json()) as Item;
                     if (epoch !== overlayEpoch.current) return;
@@ -2640,7 +2654,7 @@ export function App() {
                   return;
                 }
                 try {
-                  const res = await fetch(`/api/items/${id}${detailPersonalSuffix}`);
+                  const res = await fetch(`/api/items/${id}${detailPersonalSuffix}`, adminReady ? { headers: adminAuthHeaders() } : undefined);
                   if (res.ok) {
                     const item = (await res.json()) as Item;
                     if (epoch !== overlayEpoch.current) return;
@@ -2811,7 +2825,7 @@ export function App() {
             const result = await response.json() as { error?: string };
             if (!response.ok) throw new Error(result.error ?? t("保存分类失败"));
             // A fresh detail carries personal state and manual metadata without crossing user/admin scopes.
-            const fullResponse = await fetch(`/api/items/${id}${detailPersonalSuffix}`);
+            const fullResponse = await fetch(`/api/items/${id}${detailPersonalSuffix}`, adminReady ? { headers: adminAuthHeaders() } : undefined);
             if (fullResponse.ok) {
               const full = await fullResponse.json() as Item;
               setDetail((current) => current?.id === id ? full : current);
