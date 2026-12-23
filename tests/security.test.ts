@@ -836,10 +836,10 @@ test("R2-P1-1 R6：管理写入口的双写判据必须是「有 user 会话 且
   // 但它是纵深防御：中间件口径一变（例如以后允许成员访问管理区）就必须仍然挡住双写。
   // 可达的那一侧（管理员带 cookie 必须 200）由上面那条 HTTP 用例承重；这里补上不可达分支的判据形状。
   const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("../src/server/routes.ts", import.meta.url), "utf8");
-  const single = /app\.patch\("\/api\/items\/:id"[\s\S]{0,4000}?if \(requester\.user && !requester\.isAdmin\)/.test(source);
+  const source = readFileSync(new URL("../src/server/routes/items.ts", import.meta.url), "utf8");
+  const single = /adminAlias\(app, "patch", "\/api\/items\/:id"[\s\S]{0,4000}?if \(requester\.user && !requester\.isAdmin\)/.test(source);
   assert.ok(single, "PATCH /api/items/:id 的双写判据必须是 user && !isAdmin（旧判据只看 user，会误伤带 cookie 的管理员）");
-  const batch = /app\.post\("\/api\/items\/batch"[\s\S]{0,4000}?if \(requester\.user && !requester\.isAdmin\)/.test(source);
+  const batch = /adminAlias\(app, "post", "\/api\/items\/batch"[\s\S]{0,4000}?if \(requester\.user && !requester\.isAdmin\)/.test(source);
   assert.ok(batch, "POST /api/items/batch 必须是同一条判据（单条堵住、批量仍能制造写读错位）");
   // 错误文案不能再指向 /api/me（那条只写个人视图，完不成管理动作）
   const hint = /管理动作请用 \/api\/admin\/items\/:id\/classification/.test(source);

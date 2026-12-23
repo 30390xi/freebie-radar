@@ -28,6 +28,37 @@ admin.radar.example.com -> Access/VPN -> 管理接口
 
 在 `.env` 设置 `ADMIN_HOSTS=admin.radar.example.com`。公开反代不要暴露管理写路径。旧接口包括 `/api/ai*`、`/api/push*`、数据源写操作、全局规则/订阅、频道配置（`/api/channels*`）、清理和 `/api/admin/*`，不是仅保护 `/api/admin` 即可。
 
+### 管理路由清单与 `/api/admin/*` 规范别名
+
+鉴权口径集中在 `src/server/routes/manifest.ts`（`ROUTE_MANIFEST`，五类：`public` / `me` / `self` / `bot` / `admin`），中间件按清单判定，未登记路径 fail-closed 按管理区处理。所有散落的管理端点同时挂在历史路径与 `/api/admin/*` 规范别名上（同一 handler，同一份鉴权），旧路径在兼容期保留：
+
+| 规范别名（推荐） | 兼容期旧路径 |
+| --- | --- |
+| `/api/admin/ai`、`/api/admin/ai/live`、`/api/admin/ai/test`、`/api/admin/ai/models`、`/api/admin/ai/backfill`、`/api/admin/ai/reclassify`、`/api/admin/ai/dedup`、`/api/admin/ai/prompt-sync` | `/api/ai*` 对应路径 |
+| `/api/admin/push`、`/api/admin/push/preview`、`/api/admin/push/log`、`/api/admin/push/flush`、`/api/admin/push/test` | `/api/push*` |
+| `/api/admin/sources`、`/api/admin/sources/:id`、`/api/admin/sources/:id/collect` | `/api/sources*`（`GET /api/sources` 仍是公开读） |
+| `/api/admin/channels`、`/api/admin/channels/reset` | `/api/channels*` |
+| `/api/admin/block-rules`、`/api/admin/block-rules/:id` | `/api/block-rules*` |
+| `/api/admin/subscriptions`、`/api/admin/subscriptions/:id` | `/api/subscriptions*` |
+| `/api/admin/retention`、`/api/admin/retention/preview`、`/api/admin/retention/run`、`/api/admin/retention/soft-deleted`、`/api/admin/retention/restore` | `/api/retention*` |
+| `/api/admin/runs`、`/api/admin/cookies`、`/api/admin/cookies/test-runner`、`/api/admin/external-tools` | 同名旧路径 |
+| `/api/admin/external/providers`、`/api/admin/external/providers/config`、`/api/admin/external/providers/export`、`/api/admin/external/providers/:id`、`/api/admin/external/providers/:id/export`、`/api/admin/external/providers/:id/test`、`/api/admin/external/providers/import`、`/api/admin/external/catalog`、`/api/admin/external/catalog/:id/install` | `/api/external/*` 对应管理路径（`GET /api/external/providers` 与 `GET /api/external/search` 仍是公开读） |
+| `/api/admin/items/:id`（PATCH）、`/api/admin/items/batch`（POST）、`/api/admin/items/:id/classification`、`/api/admin/items/purge-global-state`、`/api/admin/digests/weekly`、`/api/admin/digests/run` | `/api/items/:id`（PATCH）、`/api/items/batch`、`/api/digests/weekly`、`/api/digests/run` |
+| `/api/admin/*` 其余（`overview`、`access`、`invites`、`users`、`onboarding`、`site-feed-token`、`update/*`、`classification*`、`bot-tokens*`） | 无旧路径，本身就是规范路径 |
+
+**反代建议**：管理域名（`admin.*`）只放行 `/api/admin/*`（以及登录/会话所需的 `/api/auth/*`）；公开域名只放行公开读与 `/api/me/*`、`/api/self/*`（自建站）、`/api/bot/*`、`/api/ingest*`，不透传任何管理路径。`/api/admin/*` 全部要求 `ADMIN_TOKEN`（或 `ADMIN_TOKEN` 为空时的既有自建站口径），登录用户 Cookie 不构成管理权限。
+
+**独立凭据通道（不在 `/api/admin/*` 下，勿按管理路径处理）**：`/api/bot/*` 用独立 bot token（`Authorization: Bearer frbot_...`，handler 内 `authenticateBot()` 校验）；`/api/ingest*` 用独立 `INGEST_TOKEN`（handler 内校验）。两者在登录墙与管理区闸门之前放行，只认自己的凭据，`ADMIN_TOKEN` 与登录会话都不认。
+
+### 公开只读 GET 收紧
+
+公开只读 GET 不再按前缀放行，而是清单里的精确路径 + 两条收紧正则（`src/server/routes/manifest.ts`）：
+
+- 条目详情/关联：`^/api/items/\d+(?:/related)?$`
+- 日报/周报存档：`^/api/digests/\d{4}-\d{2}-\d{2}(?:~\d{2}-\d{2})?$`（周报 key 形如 `2026-11-03~11-09`）
+
+`/api/items/not-a-number` 这类非法 ID 先被安全层拒为 400；其它未命中形状的非法后缀（`/api/items/1/extra`、`/api/digests/abc` 等）落回管理区返回 401/403，不再被前缀规则误当公开读放行。
+
 Docker 默认 `BIND_ADDRESS=127.0.0.1`；宿主机 Caddy/Nginx 可继续反代 `127.0.0.1:8788`。反代若也是容器，建议同一私有网络访问 `radar:8788`，移除宿主机端口发布，不要为了连接方便改成公网暴露。
 
 Nginx 限流基础示例（`limit_req_zone` 放在 `http` 段）：
