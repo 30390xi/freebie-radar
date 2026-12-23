@@ -325,6 +325,7 @@ src/
 - [`docs/workspace-architecture.md`](docs/workspace-architecture.md) — 画面構成、URL 状態、リクエストスコープとコンポーネント責務
 - [`docs/android-assets.md`](docs/android-assets.md) — Android のランチャーアイコン各レイヤー、アダプティブアイコン、通知用スモールアイコンの規約
 - [`docs/ui-review.md`](docs/ui-review.md) — 操作フロー、視覚的階層とインタラクション連動の検証
+- [`docs/bot-integration.md`](docs/bot-integration.md) — 個人 Bot トークン、`/api/bot/items` ポーリング、露出と嗜好プロフィール
 - [`CHANGELOG.md`](CHANGELOG.md) — バージョン変更履歴
 
 ---

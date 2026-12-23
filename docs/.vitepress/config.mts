@@ -53,6 +53,7 @@ export default defineConfig({
           { text: "数据源与可达性", link: "/data-sources" },
           { text: "多路由推送系统", link: "/push" },
           { text: "Webhook 渠道模板与个人 Bot 接入", link: "/webhook-integration" },
+          { text: "个人 Bot 接入契约", link: "/bot-integration" },
           { text: "时效性与价格筛选", link: "/timing" },
         ],
       },

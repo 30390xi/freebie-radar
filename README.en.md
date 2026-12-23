@@ -282,6 +282,7 @@ Full documentation site: <https://zichuanlan.github.io/freebie-radar/>
 - [`docs/workspace-architecture.md`](docs/workspace-architecture.md) — UI pages, URL state, request scoping & component boundaries
 - [`docs/android-assets.md`](docs/android-assets.md) — Android launcher icon layers, adaptive icon and notification small icon rules
 - [`docs/ui-review.md`](docs/ui-review.md) — UI workflows, visual hierarchy & interaction audit
+- [`docs/bot-integration.md`](docs/bot-integration.md) — personal bot token, `/api/bot/items` polling, exposures & preference profile
 - [`CHANGELOG.md`](CHANGELOG.md) — release notes
 
 ---

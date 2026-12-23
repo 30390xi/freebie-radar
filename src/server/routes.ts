@@ -4577,6 +4577,9 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
     const personal = c.req.query("personal") === "1" || c.req.query("personal") === "true";
     const personalSuspendedForTarget = target.ok && target.userId > 0 && identityOf(c).personalSuspended;
     const personalUserId = personal && target.ok && !personalSuspendedForTarget ? target.userId : null;
+    // 公开站未绑定用户的 bot token 没有登录身份，按游客口径过滤隐藏分类；
+    // 绑定到具体用户的 token 按账号口径（与 /api/items 登录态一致），自建站没有游客概念。
+    const guestHidden = guestHiddenClause({ publicMode: siteMode === "public", userId: target.ok ? target.userId : null });
     const result = listBotItems({
       limit: limit === undefined ? undefined : Number(limit),
       since: c.req.query("since") || undefined,
@@ -4586,6 +4589,7 @@ function ifNoneMatchHit(header: string | undefined, etag: string): boolean {
       personal,
       personalUserId,
       allowDigestFallback: siteMode === "selfhost",
+      guestHidden,
     });
     return c.json(result);
   });

@@ -41,7 +41,7 @@ export type BotItem = {
 export type BotItemsQuery = {
   /** 本页最多几条，默认 20，上限 100 */
   limit?: number;
-  /** 有效时间下限（ISO）；按 COALESCE(published_at, first_seen_at) 比较，增量拉取用 */
+  /** 有效时间下限（ISO）；按 COALESCE(published_at, first_seen_at) 或 first_seen_at 比较，增量拉取用 */
   since?: string;
   /** 游标：仅 sort=id 时有效，只返回 id 小于它的条目，按 id 倒序分页；与 since 可叠加 */
   after?: number;
@@ -55,6 +55,8 @@ export type BotItemsQuery = {
   personalUserId?: number | null;
   /** 是否允许并入自建站全局曝光源（SITE_MODE=selfhost 时传 true） */
   allowDigestFallback?: boolean;
+  /** 公开站游客口径的隐藏分类子句（由 routes 复用 guestHiddenClause 传入）；null/缺省表示不过滤 */
+  guestHidden?: { clause: string; params: string[] } | null;
 };
 
 export type BotItemsResult = {
@@ -74,6 +76,7 @@ type BotItemRow = {
   title: string;
   summary: string | null;
   url: string;
+  url_key: string;
   category: string | null;
   kind: string | null;
   score: number;
@@ -92,7 +95,7 @@ type BotItemRow = {
 type Candidate = DedupeEntry & { row: BotItemRow; fresh: FreshItem };
 
 const SELECT_COLUMNS =
-  "id, source_id, title, summary, url, category, kind, score, codes, price, is_free, obtain, expires_at, published_at, first_seen_at, image_url, ai, canonical_id";
+  "id, source_id, title, summary, url, url_key, category, kind, score, codes, price, is_free, obtain, expires_at, published_at, first_seen_at, image_url, ai, canonical_id";
 
 function parseCodes(raw: string | null): string[] {
   if (!raw) return [];
@@ -110,7 +113,7 @@ function parseCodes(raw: string | null): string[] {
  * 筛选全部复用既有函数，不另起一套：
  * - `loadActiveBlockRules()` + `isBlocked()`：全局屏蔽词 / 正则；
  * - `passesPushFilters()`：时效 / 来源 / 语言 / 形态(kinds) / 分类 / 最高价格 / AI 验真 / 获取方式 / 多路由关键词；
- * - `dedupeByTitle()`：与推送同一个 `TitleDeduper`（同标题 / 同 canonical_id / 同 URL 只留一条）。
+ * - `dedupeByTitle()`：与推送同一个 `TitleDeduper`（同标题 / 同 canonical_id / 同 URL 只留一条；候选携带 items.url_key，同 URL 在入库层另有唯一索引兜底）。
  *
  * 注意扫描粒度：SQL 先按时间/游标召回一批（最多 500 行），JS 过滤后再截到 limit。
  * 游标锚定本页实际返回的最后一条 id，截断时下一页从其后继续，被过滤掉的行不会卡住翻页；
@@ -135,9 +138,13 @@ export function listBotItems(query: BotItemsQuery = {}): BotItemsResult {
   if (typeof query.since === "string" && query.since.trim()) {
     const ts = Date.parse(query.since);
     if (Number.isFinite(ts)) {
-      where.push("COALESCE(published_at, first_seen_at) >= ?");
-      params.push(new Date(ts).toISOString());
+      where.push("(COALESCE(published_at, first_seen_at) >= ? OR first_seen_at >= ?)");
+      params.push(new Date(ts).toISOString(), new Date(ts).toISOString());
     }
+  }
+  if (query.guestHidden) {
+    where.push(query.guestHidden.clause);
+    params.push(...query.guestHidden.params);
   }
   params.push(scanLimit);
 
@@ -194,6 +201,7 @@ export function listBotItems(query: BotItemsQuery = {}): BotItemsResult {
       fresh,
       title: row.title,
       canonicalId: row.canonical_id ?? null,
+      urlKey: row.url_key ?? null,
       category: row.category ?? null,
       publishedAt: row.published_at ?? row.first_seen_at,
     });

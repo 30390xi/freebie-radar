@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { maskBotToken, randomToken, sha256Hex, timingSafeEqualStr } from "./crypto.ts";
-import { all, get, run } from "./db.ts";
+import { all, excludeWritesFromRevision, get, run, totalChanges } from "./db.ts";
 import { SELFHOST_USER_ID } from "./personalize.ts";
 
 /**
@@ -125,7 +125,7 @@ export function resolveBotTargetUserId(bot: BotIdentity, siteMode: string): BotT
   return siteMode === "selfhost" ? { ok: true, userId: SELFHOST_USER_ID } : { ok: false, reason: "unbound" };
 }
 
-/** 撤销：撤销后旧 token 立刻失效；重复撤销返回 false（幂等回执）。 */
+/** 撤销：撤销后旧 token 立刻失效；不存在或已撤销返回 false（HTTP 层回 404，状态不变）。 */
 export function revokeBotToken(id: number): boolean {
   const res = run(
     "UPDATE bot_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
@@ -167,7 +167,10 @@ export function resolveBotToken(token: string): BotIdentity | null {
   );
   if (!row || row.revoked_at) return null;
   if (!timingSafeEqualStr(row.token_hash, hash)) return null;
+  const before = totalChanges();
   run("UPDATE bot_tokens SET last_used_at = ? WHERE id = ?", new Date().toISOString(), row.id);
+  // 鉴权写入只记录使用时间、不改变站点内容：从 dbRevision 扣除，避免每次拉取都打穿匿名公开读缓存
+  excludeWritesFromRevision(Math.max(0, totalChanges() - before));
   return { id: row.id, name: row.name, userId: row.user_id ?? null };
 }
 

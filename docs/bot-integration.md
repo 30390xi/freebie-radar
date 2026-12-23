@@ -43,7 +43,7 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 | --- | --- | --- |
 | 列出 | `GET /api/admin/bot-tokens` | 只返回掩码、绑定的 `userId` 与状态，不含摘要/明文 |
 | 绑定用户 | `PATCH /api/admin/bot-tokens/:id` | 传 `{"userId": 1}` 或 `{"userId": null}` 更新个性化归属（自建单人站留空即默认站长） |
-| 撤销 | `POST /api/admin/bot-tokens/:id/revoke` | 旧 token **立刻**失效，可重复调用（幂等） |
+| 撤销 | `POST /api/admin/bot-tokens/:id/revoke` | 旧 token **立刻**失效；首次调用返回 `200 {"ok":true}`，对已撤销或不存在的凭证返回 `404`（状态不变，重复调用不会产生副作用） |
 | 轮换 | `POST /api/admin/bot-tokens/:id/rotate` | 生成新 token，旧 token 当场失效；已撤销的凭证不能轮换，要新建 |
 
 轮换后 `id` 不变，便于追踪同一枚 bot 的审计轨迹；`lastUsedAt` 在轮换时清零。
@@ -59,7 +59,7 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `limit` | number | 20 | 本页条数，1–100（超出夹紧） |
-| `since` | ISO 时间 | 无 | 只返回 `COALESCE(published_at, first_seen_at) >= since` 的条目，**增量拉取用这个** |
+| `since` | ISO 时间 | 无 | 只返回 `COALESCE(published_at, first_seen_at) >= since OR first_seen_at >= since` 的条目（`first_seen_at` 兜底晚入库但 `published_at` 较旧的条目），**增量拉取用这个** |
 | `after` | number | 无 | 仅 `sort=id` 可用：只返回 `id < after` 的条目，按 id 倒序**翻历史**用；可与 `since` 叠加（`sort=score` 下传 `after` 返回 400） |
 | `offset` | number | 0 | 仅 `sort=score` 可用：候选池偏移量（0–500），配合 `next_offset` 稳定翻页（`sort=id` 下传 `offset` 返回 400） |
 
@@ -67,6 +67,8 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 > 取舍：这些过滤与重排必须复用推送引擎的同一批函数，无法下推到 SQL，500 行上限把单次请求的扫描成本钉在常数级；日报/推送选条（`limit ≤ 100`）已够用，需要更早的历史条目请走 `sort=id` + `after` 游标增量拉取（其 SQL 扫描上限同样是 500 行 = `min(max(limit*4, 100), 500)`，被过滤的行不占 `limit`）。
 | `sort` | `id` \| `score` | `id` | `id` 用于游标增量拉取；`score` 按评分降序召回，适合日报选条 |
 | `personal` | `0` \| `1` | `0` | 传 `1` 时附带 `personal_score` / `personal_multiplier` 与顶层 `personal_active`（不改原始 `score`）；配合 `sort=score` 会按雷达个性化重排 |
+
+> **公开站可见性**：`SITE_MODE=public` 时，未绑定 `userId` 的 bot token 没有登录身份，按游客口径过滤 `GUEST_HIDDEN_CATEGORIES`（默认 `pan,course`，复用 `guestHiddenClause`）；绑定到具体用户的 token 按该账号口径（与登录态 `/api/items` 一致，不受游客隐藏分类限制）；自建站没有游客概念，全部分类可见。
 
 响应：
 
@@ -95,7 +97,7 @@ curl -X POST https://your-host/api/admin/bot-tokens \
 
 **筛选口径不是另一套**：`kinds / categories / keywords / maxPrice / lang / 去重 / 屏蔽词 / AI 验真`
 直接复用推送引擎的同一批函数 —— `loadActiveBlockRules()` + `isBlocked()`、`passesPushFilters()`、
-`dedupeByTitle()`（同一个 `TitleDeduper`）与 `getAiSettings()`。管理员在推送面板改了规则，bot 立刻跟着变。
+`dedupeByTitle()`（同一个 `TitleDeduper`，候选带 `urlKey`/`canonicalId`/`title`；同 URL 在入库层另有 `items.url_key` 唯一索引兜底）与 `getAiSettings()`。管理员在推送面板改了规则，bot 立刻跟着变。
 其中 `keywords` 来自全站推送路由（`routes[].keywords`），不会在 bot 接口里另开一套关键词配置。
 
 ### 字段表
@@ -199,7 +201,7 @@ curl -sS 'https://your-host/api/bot/items?limit=20&since=2026-12-22T00:00:00Z' \
   -H 'Authorization: Bearer frbot_xxxxxxxx'
 ```
 
-客户端记住**本轮读到的最大 `published_at`**，下一轮把它作为 `since` 传回去。
+客户端记住**本轮处理过的最大非空 `published_at`**，下一轮把它作为 `since` 传回去。`published_at` 为 `null` 的条目不计入水位（它们继续靠 `first_seen_at` 命中，客户端按 `id` 去重即可，接口保证 at-least-once）。由于 `first_seen_at` 也参与比较，晚入库但 `published_at` 较旧的条目不会漏。
 接口按 id 倒序返回，`next_cursor` + `after` 用于在一次任务里翻完一整批历史。
 由于筛选发生在服务端，bot 拿到即可直接渲染，不需要自己再实现一套过滤。
 
@@ -216,12 +218,13 @@ curl -sS 'https://your-host/api/bot/items?limit=20&since=2026-12-22T00:00:00Z' \
 伪代码：
 
 ```python
-cursor = load_state()  # 上次成功处理的 published_at
+cursor = load_state()  # 上次成功处理的最大非空 published_at
 while True:
     items = GET /api/bot/items?limit=20&since=cursor   # Authorization: Bearer <bot token>
     for it in items:
         handle(it)
-        cursor = max(cursor, it['published_at'])
+        if it['published_at']:
+            cursor = max(cursor, it['published_at'])
     save_state(cursor)
     sleep(60)          # 或按站点采集周期调整
 ```

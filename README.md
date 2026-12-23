@@ -137,6 +137,7 @@ docker compose logs -f --tail 50
 | [Android 图标与通知资源](docs/android-assets.md) | 启动图标、自适应层、通知小图标的判据 |
 | [公网部署与安全边界](docs/security.md) | 反代、限流、管理域隔离 |
 | [公开站：登录与个人隔离](docs/accounts.md) | OAuth、邀请码、个人 Bot 与 RSS |
+| [个人 Bot 接入契约](docs/bot-integration.md) | bot token、`/api/bot/items` 拉取、曝光与偏好画像 |
 
 完整导航见 [文档站](https://zichuanlan.github.io/freebie-radar/)。
 

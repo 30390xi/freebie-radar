@@ -53,11 +53,16 @@ type ItemPatch = {
   isFree?: boolean;
   score?: number;
   ai?: string | null;
+  publishedAt?: string | null;
+  firstSeenAt?: string;
+  urlKey?: string;
 };
 
 function insertItem(patch: ItemPatch = {}): number {
   seq += 1;
   const now = new Date().toISOString();
+  const firstSeenAt = patch.firstSeenAt ?? now;
+  const publishedAt = patch.publishedAt === undefined ? now : patch.publishedAt;
   db.run(
     `INSERT INTO items
        (source_id, external_id, url, url_key, title, summary, category, kind, score, codes, price, is_free,
@@ -66,7 +71,7 @@ function insertItem(patch: ItemPatch = {}): number {
     "epic-free",
     `ext-${seq}`,
     `https://example.com/${seq}`,
-    `example.com/${seq}`,
+    patch.urlKey ?? `example.com/${seq}`,
     patch.title ?? `免费游戏 ${seq}`,
     null,
     patch.category === undefined ? "game" : patch.category,
@@ -77,12 +82,12 @@ function insertItem(patch: ItemPatch = {}): number {
     patch.isFree === undefined ? 1 : patch.isFree ? 1 : 0,
     patch.obtain === undefined ? "free" : patch.obtain,
     new Date(Date.now() + 7 * 86_400_000).toISOString(),
-    now,
+    publishedAt,
     `https://img.example.com/${seq}.png`,
     patch.ai === undefined ? JSON.stringify({ keep: true, reason: `AI 理由 ${seq}` }) : patch.ai,
     null,
     "active",
-    now,
+    firstSeenAt,
     now,
   );
   return Number((db.get<{ id: number }>("SELECT last_insert_rowid() AS id") as { id: number }).id);
@@ -217,14 +222,20 @@ test("筛选复用：屏蔽词与去重走的是同一套既有函数", async ()
 
 /* ------------------------------ 4. 撤销 / 轮换 ------------------------------ */
 
-test("撤销后 token 立即失效；重复撤销幂等；已撤销不能轮换", async () => {
+test("撤销后 token 立即失效；重复撤销状态幂等但 HTTP 返回 404；已撤销不能轮换", async () => {
   insertItem();
   const created = createBotToken("待撤销");
   assert.equal((await getItems(bearer(created.token))).status, 200);
 
-  assert.equal(revokeBotToken(created.view.id), true);
+  const revokeHttp = () =>
+    app.request(`/api/admin/bot-tokens/${created.view.id}/revoke`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-admin" },
+    });
+  assert.equal((await revokeHttp()).status, 200, "首次撤销返回 200");
   assert.equal((await getItems(bearer(created.token))).status, 401, "撤销后旧 token 必须立刻失效");
-  assert.equal(revokeBotToken(created.view.id), false, "重复撤销应幂等");
+  assert.equal((await revokeHttp()).status, 404, "重复撤销返回 404（状态不变）");
+  assert.equal(revokeBotToken(created.view.id), false, "函数层重复撤销返回 false");
   assert.equal(rotateBotToken(created.view.id), null, "已撤销的凭证不允许轮换");
 });
 
@@ -332,4 +343,56 @@ test("翻页：kept 为空的批次能推进到下一批并最终终止，不死
   assert.equal(page2.body.items?.length, 0);
   assert.equal(page2.body.has_more, false, "不足 scanLimit 且 kept 为空时收尾");
   assert.equal(page2.body.next_cursor, insertedIds[0]);
+});
+
+/* ------------------------------ 7. follow-up 回归 ------------------------------ */
+
+test("since 增量：晚入库但 published_at 较旧的条目由 first_seen_at 兜底返回，null published_at 不丢，水位之外的老条目仍被挡", async () => {
+  const nowMs = Date.now();
+  const iso = (offsetMs: number) => new Date(nowMs + offsetMs).toISOString();
+  const since = iso(-60 * 60 * 1000); // 1 小时前的水位
+  // 晚入库：published_at 在 48h 前（仍在推送 72h 时效内），first_seen_at 晚于水位
+  insertItem({ title: "Late Ingest Old Publish 111", publishedAt: iso(-48 * 3_600_000) });
+  // published_at 为 null：靠 first_seen_at 命中，响应里 published_at 仍是 null
+  insertItem({ title: "Null Published Item 222", publishedAt: null });
+  // 正常新条目：published_at 晚于水位
+  insertItem({ title: "Fresh Published Item 333", publishedAt: iso(-10 * 60 * 1000) });
+  // 老条目：published_at 与 first_seen_at 都早于水位 → 必须被挡掉
+  insertItem({ title: "Old Both Timestamps 444", publishedAt: iso(-48 * 3_600_000), firstSeenAt: iso(-2 * 3_600_000) });
+
+  const created = createBotToken();
+  const res = await getItems(bearer(created.token), `?since=${encodeURIComponent(since)}`);
+  assert.equal(res.status, 200);
+  const titles = (res.body.items ?? []).map((it) => String(it.title)).sort();
+  assert.deepEqual(titles, ["Fresh Published Item 333", "Late Ingest Old Publish 111", "Null Published Item 222"]);
+  const nullItem = (res.body.items ?? []).find((it) => it.title === "Null Published Item 222");
+  assert.equal(nullItem?.published_at, null, "响应 published_at 保持原始语义（可为 null）");
+});
+
+test("去重：候选携带 urlKey，同 URL（url_key 相同）的两条条目折叠为一条", async () => {
+  // items.url_key 有唯一索引；这里临时去掉索引，模拟历史/异常数据下两条同 URL 候选同时进入列表
+  db.run("DROP INDEX IF EXISTS idx_items_url_key");
+  try {
+    insertItem({ title: "Freebie Alpha Unique 111", urlKey: "example.com/same-url" });
+    insertItem({ title: "Totally Different Beta 222", urlKey: "example.com/same-url" });
+    const created = createBotToken();
+    const res = await getItems(bearer(created.token));
+    assert.equal(res.body.items?.length, 1, "同 urlKey 的候选必须由 TitleDeduper 折叠为一条");
+  } finally {
+    db.run("DELETE FROM items");
+    db.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url_key ON items(url_key)");
+  }
+});
+
+test("鉴权写入 last_used_at 不抬高 dbRevision（不打穿公开读缓存），其它主库写入仍正常抬高", async () => {
+  insertItem();
+  const created = createBotToken();
+  const revBefore = db.dbRevision();
+  const res = await getItems(bearer(created.token));
+  assert.equal(res.status, 200);
+  assert.equal(db.dbRevision(), revBefore, "last_used_at 写入不得抬高 dbRevision");
+  const used = db.get<{ last_used_at: string | null }>("SELECT last_used_at FROM bot_tokens WHERE id = ?", created.view.id)!;
+  assert.ok(used.last_used_at, "last_used_at 仍应正常写入");
+  insertItem();
+  assert.notEqual(db.dbRevision(), revBefore, "其它主库写入必须仍然让 dbRevision 变化");
 });

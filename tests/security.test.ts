@@ -985,3 +985,41 @@ test("v54 隐私与门禁：公开站脱敏 items.opened_at，管理员不得借
   }
 });
 
+test("游客可见性：公开站未绑定用户的 bot token 按游客口径过滤隐藏分类，绑定用户的 token 按账号口径", async () => {
+  const botStamp = new Date().toISOString();
+  for (const [id, category, title] of [
+    [8801, "pan", "网盘资源：天文观测资料"],
+    [8802, "software", "免费领取机械键盘清洁工具"],
+  ] as const) {
+    run(
+      `INSERT INTO items(id,source_id,external_id,url,url_key,title,title_key,category,kind,score,codes,price,is_free,obtain,status,ai,first_seen_at,last_seen_at,published_at)
+       VALUES(?,'test',?,?,?,?,?,?,'freebie',95,'[]',0,1,'free','active',?,?,?,?)`,
+      id, `bot-guest-${id}`, `https://example.com/bot-guest/${id}`, `example.com/bot-guest/${id}`,
+      title, `bot-guest-title-${id}`, category, JSON.stringify({ keep: true, reason: "免费可领" }),
+      botStamp, botStamp, botStamp,
+    );
+  }
+  const createToken = async (body: Record<string, unknown>) => {
+    const res = await app.request("/api/admin/bot-tokens", {
+      method: "POST",
+      headers: { ...admin, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 201);
+    return ((await res.json()) as { token: string }).token;
+  };
+  const unbound = await createToken({ name: "unbound-bot" });
+  const bound = await createToken({ name: "bound-bot", userId: userIds[0]! });
+  const listIds = async (token: string) => {
+    const res = await app.request("/api/bot/items?limit=100", { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { items: { id: number }[] }).items.map((item) => item.id);
+  };
+  const guestIds = await listIds(unbound);
+  assert.equal(guestIds.includes(8801), false, "未绑定用户的 bot token 不能拿到隐藏分类");
+  assert.ok(guestIds.includes(8802), "非隐藏分类照常返回");
+  const accountIds = await listIds(bound);
+  assert.ok(accountIds.includes(8801), "绑定用户的 bot token 按账号口径能看到隐藏分类");
+  assert.ok(accountIds.includes(8802));
+});
+
