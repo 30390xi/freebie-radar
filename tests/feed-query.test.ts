@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { applyChannelQuery } from "../src/shared/channel-query.ts";
 import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedPolicyLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, readFeedState, writeFeedSearch, type FeedState } from "../src/web/src/lib/feedQuery.ts";
-import { configurationBase, configurationScope, readTab, readWorkspaceScope, tabUrl } from "../src/web/src/lib/navigation.ts";
+import { ME_SECTIONS, PRIMARY_NAV_TABS, configurationBase, configurationScope, readMeSection, readTab, readWorkspaceScope, resolveNavigationRoute, tabUrl } from "../src/web/src/lib/navigation.ts";
 
 const state = (patch: Partial<FeedState> = {}): FeedState => ({ ...DEFAULT_FEED_STATE, categories: [], ...patch });
 const now = Date.now();
@@ -153,4 +153,59 @@ test("个人状态的写入落点必须与读取口径一致", () => {
   assert.equal(personalStateWritePath(false).batch, "/api/self/items/batch");
   assert.deepEqual(personalPreferencePaths(true), { preferences: "/api/me/preferences", exposures: "/api/me/exposures" });
   assert.deepEqual(personalPreferencePaths(false), { preferences: "/api/self/preferences", exposures: "/api/self/exposures" });
+});
+
+test("PR-08 导航：主侧栏仅保留 3 个一级入口，#me 收拢 6 个子页签", () => {
+  assert.deepEqual([...PRIMARY_NAV_TABS], ["feed", "hot", "search"]);
+  assert.deepEqual([...ME_SECTIONS], ["account", "rules", "push", "bot", "rss", "appearance"]);
+  assert.equal(readMeSection("#me"), "account");
+  assert.equal(readMeSection("#me?tab=rules"), "rules");
+  assert.equal(readMeSection("#me/appearance"), "appearance");
+  assert.equal(readMeSection("#me?tab=unknown"), "account");
+  assert.equal(readTab("#highlights"), "hot");
+  assert.equal(readTab("#me/push"), "me");
+});
+
+test("PR-08 双模式路由守卫与旧 hash 映射", () => {
+  // 旧独立个人入口收拢到 #me?tab=...
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#appearance", search: "?workspace=site", siteMode: "public", adminReady: false, workspaceScope: "site" }),
+    { tab: "me", meSection: "appearance", workspaceScope: "personal", redirectUrl: "#me?tab=appearance" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#account", search: "", siteMode: "selfhost", adminReady: true, workspaceScope: "site" }),
+    { tab: "me", meSection: "account", workspaceScope: "personal", redirectUrl: "#me" },
+  );
+
+  // selfhost 下直达用户管理/邀请码或 #settings 重定向到受控页面
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#users", search: "", siteMode: "selfhost", adminReady: true, workspaceScope: "site" }),
+    { tab: "site", workspaceScope: "site", redirectUrl: "#site" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#site?section=invites", search: "", siteMode: "selfhost", adminReady: true, workspaceScope: "site" }),
+    { tab: "site", workspaceScope: "site", redirectUrl: "#site" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#settings", search: "", siteMode: "selfhost", adminReady: false, workspaceScope: "personal" }),
+    { tab: "admin", workspaceScope: "site", redirectUrl: "#admin" },
+  );
+
+  // public 下普通用户/访客直达管理/旧设置收敛到 #admin 或 #me
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#ops", search: "", siteMode: "public", adminReady: false, workspaceScope: "personal" }),
+    { tab: "admin", workspaceScope: "site", redirectUrl: "?workspace=site#admin" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#rules", search: "", siteMode: "public", adminReady: false, workspaceScope: "personal" }),
+    { tab: "me", meSection: "rules", workspaceScope: "personal", redirectUrl: "#me?tab=rules" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#settings", search: "", siteMode: "public", adminReady: false, workspaceScope: "personal" }),
+    { tab: "me", meSection: "account", redirectUrl: "#me" },
+  );
+  assert.deepEqual(
+    resolveNavigationRoute({ hash: "#settings", search: "", siteMode: "public", adminReady: true, workspaceScope: "site" }),
+    { tab: "site", redirectUrl: "#site" },
+  );
 });

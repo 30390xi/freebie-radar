@@ -243,6 +243,47 @@ test("theme：change 回调只在 system 模式响应系统主题变化", async 
   }
 });
 
+test("theme：无实验开关标记的旧 liquid-glass 偏好安全回退 classic", async () => {
+  const store = new Map<string, string>([["radar_palette", "liquid-glass"]]);
+  const root = { dataset: {} as Record<string, string>, style: { colorScheme: "" } };
+  const restore = stubGlobals({
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    },
+    document: { documentElement: root, querySelector: () => null },
+    window: { matchMedia: () => ({ matches: false, addEventListener: () => {} }) },
+  });
+  try {
+    const theme = (await tsImport("../src/web/src/lib/theme.ts?b8=legacy-fallback", import.meta.url)) as typeof import("../src/web/src/lib/theme.ts");
+    theme.initTheme();
+    assert.equal(theme.getCurrentPalette(), "classic");
+    assert.equal(root.dataset.palette, "classic");
+    assert.equal(store.get("radar_palette"), "classic");
+
+    theme.setPalette("liquid-glass");
+    assert.equal(theme.getCurrentPalette(), "liquid-glass");
+    assert.equal(store.get("radar_experimental_visual"), "1");
+    theme.setPalette("classic");
+    assert.equal(theme.getCurrentPalette(), "classic");
+    assert.equal(store.has("radar_experimental_visual"), false);
+  } finally {
+    restore();
+  }
+});
+
+test("ConfirmDialog：danger 按钮使用 bg-alert-solid text-white 并具备 focus-visible / disabled 样式", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const src = readFileSync(resolve(import.meta.dirname, "../src/web/src/components/ConfirmDialog.tsx"), "utf8");
+  assert.match(src, /bg-alert-solid/);
+  assert.match(src, /hover:bg-alert-solid-hover/);
+  assert.match(src, /focus-visible:outline/);
+  assert.match(src, /disabled:cursor-not-allowed/);
+  assert.doesNotMatch(src, /\bbg-alert\s+text-white\b/);
+});
+
 test("UserPushPanel：parseNumericSetting 不将 null/空串/布尔误转 0", async () => {
   const mod = (await tsImport("../src/web/src/components/UserPushPanel.tsx?b8=num", import.meta.url)) as typeof import("../src/web/src/components/UserPushPanel.tsx");
   assert.equal(mod.parseNumericSetting(null, 60), 60);
@@ -459,7 +500,7 @@ describe("推送面板组件行为（真实浏览器）", () => {
       rssToken: "rss-harness",
       disabled: false,
     },
-    onboarding: { enabled: false, title: "", content: "", showGuideCards: false, version: 1 },
+    onboarding: { enabled: false, title: "", content: "", showGuideCards: false, version: 1, tourEnabled: false },
     features: { rss: true, userPush: true },
     guestHiddenCategories: [],
   };

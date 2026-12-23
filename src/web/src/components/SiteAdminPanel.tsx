@@ -108,7 +108,8 @@ const MODE_LABEL: Record<string, string> = {
   "docker-readonly": t("Docker（只读，需宿主机操作）"),
 };
 
-export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?: () => void }) {
+export function SiteAdminPanel({ onPublicConfigChange, siteMode = "public" }: { onPublicConfigChange?: () => void; siteMode?: "selfhost" | "public" }) {
+  const isPublicSite = siteMode === "public";
   const [access, setAccess] = useState<Access | null>(null);
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -158,7 +159,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
   const loadAll = useCallback(async () => {
     const [ov, inv, feed] = await Promise.all([
       adminFetch("/api/admin/overview").then((r) => (r.ok ? r.json() : null)),
-      adminFetch("/api/admin/invites").then((r) => (r.ok ? r.json() : null)),
+      isPublicSite ? adminFetch("/api/admin/invites").then((r) => (r.ok ? r.json() : null)) : Promise.resolve(null),
       adminFetch("/api/admin/site-feed-token").then((r) => (r.ok ? r.json() : null)),
     ]);
     if (feed) setFeedToken(feed as FeedToken);
@@ -174,7 +175,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
       setHostCmd(String(ov.hostUpdateCommand ?? ""));
     }
     if (inv) setInvites((inv.codes ?? []) as Invite[]);
-  }, []);
+  }, [isPublicSite]);
 
   useEffect(() => {
     void loadAll();
@@ -186,6 +187,7 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
 
   const usersReq = useRef(0);
   const fetchUsers = useCallback(async () => {
+    if (!isPublicSite) return;
     const seq = ++usersReq.current;
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(userPage * PAGE_SIZE) });
     const q = userQuery.trim();
@@ -198,12 +200,13 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
     if (seq !== usersReq.current) return;
     setUsers(data.users ?? []);
     setUserTotal(data.total ?? 0);
-  }, [userPage, userQuery, userStatus, userProvider]);
+  }, [isPublicSite, userPage, userQuery, userStatus, userProvider]);
 
   useEffect(() => {
+    if (!isPublicSite) return;
     const timer = setTimeout(() => void fetchUsers(), 250);
     return () => clearTimeout(timer);
-  }, [fetchUsers]);
+  }, [fetchUsers, isPublicSite]);
 
   const patchAccess = async (patch: Partial<Access>): Promise<Access | null> => {
     const res = await adminFetch("/api/admin/access", { method: "PATCH", headers: adminJsonHeaders(), body: JSON.stringify(patch) });
@@ -359,6 +362,8 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 className="h-3.5 w-3.5 accent-[var(--color-accent)]"
               />
             </label>
+            {isPublicSite && (
+            <>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[12px] text-ink-700">{t("注册模式")}</span>
               {(
@@ -429,6 +434,8 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
                 </button>
               </span>
             </label>
+            </>
+            )}
           </div>
         )}
       </Section>
@@ -501,6 +508,8 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
           </div>
         )}
       </Section>
+      {isPublicSite && (
+      <>
       <Section icon={Ticket} title={t("邀请码")} desc={t("为新用户生成邀请码，可设置使用次数与有效期；已有账号无需重复注册。")}>
         <div className="flex flex-wrap items-end gap-2">
           {[
@@ -816,6 +825,8 @@ export function SiteAdminPanel({ onPublicConfigChange }: { onPublicConfigChange?
           </button>
         </div>
       </Section>
+      </>
+      )}
 
       <Section icon={Megaphone} title={t("入站公告与新手引导")} desc={t("公告按版本提示一次，不阻断浏览；聚光灯导览会带新访客走一遍主要入口。两者各自有版本号，改版本号后所有人下次进站重看一次。")}>
         {!onboarding ? (

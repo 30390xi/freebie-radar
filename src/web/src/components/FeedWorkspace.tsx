@@ -13,7 +13,7 @@ import { CompactRow, ItemCard } from "./ItemView.tsx";
 import { SlidingPill } from "./GlassEffects.tsx";
 import { FeedToolbar } from "./FeedToolbar.tsx";
 import { ActiveFilters } from "./ActiveFilters.tsx";
-import { FeedSourcePanel } from "./AppShell.tsx";
+import { SECONDARY_VIEWS } from "../lib/channels.ts";
 import { t } from "../lib/i18n.ts";
 import { KIND_LABEL, KIND_ORDER, OBTAIN_HINT, categoriesForPreset, categoryLabelForPreset } from "../lib/sources.ts";
 import { inheritedFilterLabels } from "../lib/feedQuery.ts";
@@ -22,7 +22,7 @@ import type { FeedController } from "../hooks/useFeedController.ts";
 
 /** 资源流工作区：频道栏、工具栏、筛选条、列表与空态。 */
 export function FeedWorkspace({ controller }: { controller: FeedController }) {
-  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, presets, guestHidden, setWelcomeOpen, firstVisitNotice, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, closeWelcome, source, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
+  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, presets, guestHidden, setWelcomeOpen, firstVisitNotice, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, closeWelcome, source, setSourceDrawerOpen, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
   return (
     <>
           {tab === "feed" && (
@@ -93,7 +93,7 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                     data-tour="filters"
                     onClick={() => setMobileFilterBar((v) => !v)}
                     className={
-                      "relative inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors " +
+                      "mobile-filter-toggle relative inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors " +
                       (mobileFilterBar
                         ? "border-brand-border bg-brand-subtle text-accent"
                         : "border-ink-200 bg-surface text-ink-600")
@@ -141,6 +141,25 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                 data-tour="filters"
               >
                 <div className="flex flex-wrap items-center gap-1">
+                  {/* 数据源与快捷视图抽屉入口（桌面/移动共用） */}
+                  <button
+                    type="button"
+                    onClick={() => setSourceDrawerOpen(true)}
+                    className={
+                      "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors " +
+                      (source || SECONDARY_VIEWS.some((v) => v.key === preset)
+                        ? "border-brand-border bg-brand-subtle font-medium text-accent"
+                        : "border-transparent bg-canvas text-ink-600 hover:bg-canvas-subtle hover:text-ink-900")
+                    }
+                    title={t("快捷视图与数据源")}
+                  >
+                    <SlidersHorizontal size={12} aria-hidden="true" />
+                    <span className="max-w-[140px] truncate">
+                      {source
+                        ? t("数据源：{name}", { name: sourceName(source) })
+                        : SECONDARY_VIEWS.find((v) => v.key === preset)?.label ?? t("数据源")}
+                    </span>
+                  </button>
                   {/* 分类多选浮层（展开查看全部分类） */}
                   <div className="filter-category relative" ref={catRef}>
                     <button
@@ -388,9 +407,6 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                   sourceName={sourceName}
                   categoryName={(category) => t(categoryLabelForPreset(category, preset, channels))}
                 />
-                {tab === "feed" && mobileFilterBar && (
-                  <details className="mobile-source"><summary>{t("快捷视图与数据源")}</summary><FeedSourcePanel controller={controller} /></details>
-                )}
 
               </div>
               {activeFilterCount > 0 && !mobileFilterBar && <div className="flex items-center justify-between gap-3 border-b border-ink-100 bg-brand-subtle/40 px-3.5 py-2 text-[12px] sm:hidden">

@@ -66,6 +66,7 @@
   --color-accent-solid: #312e81;
   --color-deal-solid: #047857;
   --color-alert-solid: #dc2626;
+  --color-alert-solid-hover: #b91c1c;
   /* 详情抽屉「标已读」文字：浅色 deal-border/70 激活 hover 下 --color-deal (#047857) 在 Chromium oklab 渲染实测仅 4.49:1，需加深以稳过 AA ≥ 4.5（7.29:1 / 6.53:1 / 6.43:1 / 6.29:1） */
   --color-deal-strong: #065f46;
   /* 详情抽屉「屏蔽」危险幽灵按钮文字：浅色 alert-subtle / hover(alert-border/60) 上需 AA ≥ 4.5（5.91:1 / 5.05:1） */
@@ -86,7 +87,7 @@
  * 统一由 lib/theme.ts 落到这个属性上——顺带避免安卓 Chrome 的自动深色反相把整站糊成黑底灰框。
  */
 html[data-theme="dark"] {
-  --color-canvas: #0e1015;
+  --color-canvas: #0b0d12;
   --color-canvas-subtle: #171a21;
   --color-surface: #12151b;
   --color-surface-hover: #1a1e26;
@@ -111,6 +112,7 @@ html[data-theme="dark"] {
   --color-accent-solid: #4f46e5;
   --color-deal-solid: #047857;
   --color-alert-solid: #b91c1c;
+  --color-alert-solid-hover: #991b1b;
   /* 深色下 deal (#34d399) 在全态上已有 5.84–8.11:1，直接复用 */
   --color-deal-strong: #34d399;
   /* 深色下 alert (#f87171) 在 alert-subtle / hover(alert-border/60) 上已有 6.23:1 / 5.56:1，直接复用 */
@@ -196,6 +198,7 @@ html[data-palette="liquid-glass"] {
   --color-overlay: rgb(15 23 42 / 0.28);
   --color-deal-solid: #047857;
   --color-alert-solid: #dc2626;
+  --color-alert-solid-hover: #b91c1c;
   --color-deal-strong: #065f46;
   --color-alert-strong: #b91c1c;
 
@@ -303,6 +306,7 @@ html[data-palette="liquid-glass"][data-theme="dark"] {
   --color-overlay: rgb(0 0 0 / 0.58);
   --color-deal-solid: #047857;
   --color-alert-solid: #b91c1c;
+  --color-alert-solid-hover: #991b1b;
   --color-deal-strong: #34d399;
   --color-alert-strong: #f87171;
 
@@ -737,8 +741,8 @@ html[data-theme="dark"] .category-glyph {
 [data-tour="toolbar"] { position: sticky; top: 0; z-index: 25; }
 .feed-toolbar { position: sticky; top: 0; z-index: 25; background: var(--color-surface); display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 24px; border-bottom: 1px solid var(--color-ink-200); color: var(--color-ink-500); }
 .feed-view-switch { display: inline-flex; min-height: 30px; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--color-ink-200); border-radius: 6px; background: var(--color-canvas); }
-.feed-view-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 24px; padding: 2px 7px; border: 1px solid transparent; border-radius: 4px; font-size: 12px; white-space: nowrap; color: var(--color-ink-600); transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out; }
-.feed-view-switch button[aria-pressed="true"] { background: var(--color-surface); border-color: var(--color-brand-border); color: var(--color-accent); font-weight: 600; }
+.feed-view-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 24px; padding: 2px 7px; border: 0; border-radius: 4px; font-size: 12px; white-space: nowrap; color: var(--color-ink-600); transition: background-color 140ms ease-out, color 140ms ease-out; }
+.feed-view-switch button[aria-pressed="true"] { background: var(--color-surface); color: var(--color-accent); font-weight: 600; }
 .feed-view-switch button:hover:not([aria-pressed="true"]) { background: var(--color-canvas-subtle); color: var(--color-ink-950); }
 .feed-more { position: relative; }
 .feed-more > summary { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 1px solid var(--color-ink-200); border-radius: 6px; color: var(--color-ink-600); cursor: pointer; list-style: none; }
@@ -790,18 +794,35 @@ html[data-theme="dark"] .category-glyph {
    注意 .site-dialog 是非 layer 样式，优先级高于 @layer utilities，所以宽度只能在这里覆盖。 */
 .site-dialog.site-dialog-wide { width: min(880px, calc(100vw - 32px)); }
 body:has(.site-dialog[open]) { overflow: hidden; }
+/* 经典极简静态面板零阴影、1px 细线隔离在阅读/个人/导航作用域，不改变管理台内部组件 */
+html:not([data-palette="liquid-glass"]) :is(.workspace-rail, .feed-card, .highlights-panel, .me-panel) {
+  box-shadow: none;
+}
+.subnav-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--color-ink-200); }
+.subnav-tabs button { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-bottom: 2px solid transparent; font-size: 13px; white-space: nowrap; color: var(--color-ink-500); transition: color 140ms ease-out, background-color 140ms ease-out; }
+.subnav-tabs button:hover { color: var(--color-ink-950); background: var(--color-surface-hover); }
+.subnav-tabs button[aria-selected="true"],
+.subnav-tabs button[aria-current="page"] { color: var(--color-accent); border-bottom-color: var(--color-accent); font-weight: 600; }
+.site-dialog.source-drawer-dialog { width: min(380px, calc(100vw - 24px)); height: min(86dvh, 720px); margin: auto; }
+@media (min-width: 1024px) {
+  .site-dialog.source-drawer-dialog { width: 380px; max-height: 100dvh; height: 100dvh; margin: 0 auto 0 0; border-radius: 0 12px 12px 0; }
+}
 @media (max-width: 639px) {
   .first-visit-notice { padding: 7px 14px; gap: 8px; }
   .feed-toolbar { padding-inline: 14px; gap: 8px; }
+  .channel-nav button { min-height: 44px; padding-inline: 10px; font-size: 12px; }
   .feed-view-switch button, .feed-rule-note summary, .feed-more > summary { min-height: 44px; }
   .feed-more > summary { width: 44px; height: 44px; }
-  .workspace-rail button, .workspace-rail a, .channel-nav button, .feed-controls button, .feed-controls select, .scope-switch button, .scope-link, .notice-dismiss, .site-dialog button { min-height: 44px; }
-  .workspace-rail .mobile-toolbar button, .workspace-rail .mobile-toolbar a, .workspace-rail .mobile-toolbar summary { width: 36px; height: 36px; min-width: 36px; min-height: 36px; border-color: transparent; background: transparent; }
+  .workspace-rail button, .workspace-rail nav button, .workspace-rail a, .channel-nav button, .feed-controls button, .feed-controls select, .scope-switch button, .scope-link, .notice-dismiss, .site-dialog button, .subnav-tabs button, .footer-admin-link { min-height: 44px; }
+  .workspace-rail .search-clear-btn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  .workspace-rail .mobile-toolbar button, .workspace-rail .mobile-toolbar a, .workspace-rail .mobile-toolbar summary { width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-color: transparent; background: transparent; }
   .workspace-rail .mobile-toolbar summary { border: 1px solid transparent; }
   .workspace-rail .mobile-toolbar button:hover, .workspace-rail .mobile-toolbar a:hover, .workspace-rail .mobile-toolbar summary:hover { background: var(--color-canvas-subtle); }
-  .resource-row .row-actions > button, .resource-row .row-actions > a { min-width: 36px; min-height: 36px; }
+  .resource-row .row-actions > button, .resource-row .row-actions > a, .feed-card .card-actions > button, .feed-card .card-actions > a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .filter-chip { min-height: 44px; }
+  .filter-chip button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
   .workspace-scope { gap: 10px; }
-  .channel-nav + div button { min-width: 44px; min-height: 44px; }
+  .channel-scroll-control, .mobile-filter-toggle, .channel-nav + div button { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 419px) { .mobile-toolbar .repo-link { display: none; } }
 /* ═══ CY Liquid Glass material & tactile UI layer (layout unchanged) ═══════ */

@@ -77,9 +77,9 @@ function PriceBadge({ item, inline = false }: { item: Item; inline?: boolean }) 
 }
 
 const OBTAIN_STYLE: Record<string, string> = {
-  conditional: "bg-code-subtle text-code",
+  conditional: "bg-ink-100 text-ink-600",
   lottery: "bg-lottery-subtle text-lottery",
-  trial: "bg-info-subtle text-info",
+  trial: "bg-ink-100 text-ink-600",
   promo: "bg-ink-100 text-ink-600",
   paid: "bg-ink-100 text-ink-500",
 };
@@ -482,7 +482,7 @@ export function ItemCard({
         ) : (
           <div className="absolute inset-0 flex flex-col justify-between bg-canvas p-3.5 pr-12">
             <div className="flex items-center gap-2 text-[11px] text-ink-500">
-              <CategoryGlyph category={item.category} kind={item.kind} className="h-7 w-7 rounded-md border border-ink-200 bg-surface" iconSize={16} />
+              <CategoryGlyph category={item.category} kind={item.kind} className="h-7 w-7 rounded-md bg-surface" iconSize={16} />
               <span className="truncate font-medium text-ink-700">{sourceName(item.source_id)}</span>
             </div>
             <div className="space-y-1">
@@ -490,7 +490,7 @@ export function ItemCard({
                 {item.category ? t(categoryLabelForKind(item.category, item.kind)) : t("资源线索")}
               </div>
               {codes.length > 0 ? (
-                <div className="inline-flex max-w-full items-center truncate rounded border border-code-border bg-code-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-code">
+                <div className="inline-flex max-w-full items-center truncate rounded bg-code-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-code">
                   {codes[0]}
                 </div>
               ) : item.kind !== "news" && item.kind !== "info" && item.kind !== "opensource" && (item.is_free === 1 || item.price === 0) ? (
@@ -522,8 +522,8 @@ export function ItemCard({
                 ? "bg-deal-solid text-on-solid"
                 : "bg-overlay text-white"
               : scoreDisplay.value >= 70
-                ? "border border-deal-border bg-deal-subtle text-deal"
-                : "border border-ink-200 bg-surface text-ink-700")
+                ? "bg-deal-subtle text-deal"
+                : "bg-surface text-ink-700")
           }
           title={scoreDisplay.title}
           data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
@@ -613,7 +613,7 @@ export function ItemCard({
               </span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="card-actions flex shrink-0 items-center gap-0.5">
             <a
               href={item.url}
               target="_blank"
@@ -674,7 +674,7 @@ export function ItemCard({
 
         {expanded && relatedItems && relatedItems.length > 0 && (
           <div
-            className="pop-enter mt-2.5 rounded-lg border border-ink-100 bg-surface-hover p-2.5"
+            className="pop-enter mt-2.5 rounded-lg bg-canvas p-2.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-1 text-[11px] font-medium text-ink-500">

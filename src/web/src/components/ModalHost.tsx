@@ -14,10 +14,12 @@ import { personalPreferencePaths } from "../lib/feedQuery.ts";
 import { sourceName } from "../lib/sourceNames.ts";
 import type { Item } from "../types.ts";
 import type { FeedController } from "../hooks/useFeedController.ts";
+import { X } from "lucide-react";
+import { FeedSourcePanel } from "./AppShell.tsx";
 
-/** 模态层：详情抽屉、快捷屏蔽、欢迎/登录/RSS/偏好弹窗、命令面板、快捷键与导览。 */
+/** 模态层：详情抽屉、快捷屏蔽、数据源抽屉、欢迎/登录/RSS/偏好弹窗、命令面板、快捷键与导览。 */
 export function ModalHost({ controller }: { controller: FeedController }) {
-  const { channels, detail, setDetail, quickBlock, setQuickBlock, cmdOpen, setCmdOpen, shortcutsOpen, setShortcutsOpen, toast, adminReady, boot, bootData, me, authOpen, setAuthOpen, authHash, setAuthHash, welcomeOpen, rssOpen, setRssOpen, tourOpen, personalSuspended, canLike, canPersonalize, closeWelcome, closeTour, tourStepList, prefsOpen, setPrefsOpen, copyCode, query, stats, items, hot, digestDetail, detailLoading, detailError, setDetailNonce, detailPersonalSuffix, patch, quickBlockAdd, refreshAll, visible, currentIndex, commandList } = controller;
+  const { channels, detail, setDetail, quickBlock, setQuickBlock, cmdOpen, setCmdOpen, shortcutsOpen, setShortcutsOpen, toast, adminReady, boot, bootData, me, authOpen, setAuthOpen, authHash, setAuthHash, welcomeOpen, rssOpen, setRssOpen, tourOpen, sourceDrawerOpen, setSourceDrawerOpen, personalSuspended, canLike, canPersonalize, closeWelcome, closeTour, tourStepList, prefsOpen, setPrefsOpen, copyCode, query, stats, items, hot, digestDetail, detailLoading, detailError, setDetailNonce, detailPersonalSuffix, patch, quickBlockAdd, refreshAll, visible, currentIndex, commandList } = controller;
   return (
     <>
       {detail && (
@@ -92,6 +94,28 @@ export function ModalHost({ controller }: { controller: FeedController }) {
       )}
 
       {rssOpen && bootData && <RssModal boot={bootData} currentQuery={query} channels={channels} onClose={() => setRssOpen(false)} />}
+
+      {sourceDrawerOpen && (
+        <Dialog label={t("快捷视图与数据源")} onClose={() => setSourceDrawerOpen(false)} className="source-drawer-dialog">
+          <div className="panel flex h-full flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3">
+              <span className="text-[14px] font-semibold text-ink-950">{t("快捷视图与数据源")}</span>
+              <button
+                type="button"
+                onClick={() => setSourceDrawerOpen(false)}
+                aria-label={t("关闭")}
+                title={t("关闭")}
+                className="rounded p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-900"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
+              <FeedSourcePanel controller={controller} onPicked={() => setSourceDrawerOpen(false)} />
+            </div>
+          </div>
+        </Dialog>
+      )}
 
       {prefsOpen && canPersonalize && !personalSuspended && (
         <Dialog label={t("个性化偏好与权重微调")} onClose={() => setPrefsOpen(false)} className="w-full max-w-[600px] overflow-hidden rounded-xl border border-ink-200 bg-surface p-0 text-left shadow-xl">

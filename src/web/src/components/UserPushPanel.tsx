@@ -93,7 +93,7 @@ function Toast2({ msg }: { msg: string | null }) {
   );
 }
 
-export function UserPushPanel({ boot }: { boot: Bootstrap }) {
+export function UserPushPanel({ boot, onOpenPushRules, onOpenRules }: { boot: Bootstrap; onOpenPushRules?: () => void; onOpenRules?: () => void }) {
   const { confirm, confirmDialog } = useConfirm();
   const [payload, setPayload] = useState<MePushPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -802,8 +802,20 @@ export function UserPushPanel({ boot }: { boot: Bootstrap }) {
       {boot.siteMode === "public" && !boot.isAdmin && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-ink-200 pt-4 text-[12px]">
           <span className="text-ink-500">{t("还想细调？")}</span>
-          <a href="#push" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">{t("分类、价格与路由规则")} <ChevronRight size={12} /></a>
-          <a href="#rules" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">{t("关注词与屏蔽词")} <ChevronRight size={12} /></a>
+          {onOpenPushRules ? (
+            <button type="button" onClick={onOpenPushRules} className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+              {t("分类、价格与路由规则")} <ChevronRight size={12} />
+            </button>
+          ) : (
+            <a href="#me?tab=push" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">{t("分类、价格与路由规则")} <ChevronRight size={12} /></a>
+          )}
+          {onOpenRules ? (
+            <button type="button" onClick={onOpenRules} className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+              {t("关注词与屏蔽词")} <ChevronRight size={12} />
+            </button>
+          ) : (
+            <a href="#me?tab=rules" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">{t("关注词与屏蔽词")} <ChevronRight size={12} /></a>
+          )}
         </div>
       )}
     </fieldset>

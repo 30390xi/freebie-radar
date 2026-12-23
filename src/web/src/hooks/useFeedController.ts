@@ -5,18 +5,17 @@ import {
   Globe,
   Lock,
   Radar,
-  ShieldBan,
+  Settings,
   User,
-  Zap,
 } from "lucide-react";
-import { ADMIN_AUTH_EVENT, adminAuthHeaders, adminItemReadHeaders, adminReadHeaders, getToken } from "../lib/auth.ts";
+import { ADMIN_AUTH_EVENT, adminAuthHeaders, adminItemReadHeaders, adminReadHeaders, getToken, verifyToken } from "../lib/auth.ts";
 import { CHANNEL_ICONS, SECONDARY_VIEWS, fetchChannelsBounded, iconFor, type ChannelsPayload, type Preset } from "../lib/channels.ts";
 import { ADMIN_ENTRIES, TOUR_TARGET_WAIT_MS, readTourStorage } from "../lib/shellConstants.ts";
 import { SOURCE_LABEL, setSourceNames, sourceName } from "../lib/sourceNames.ts";
 import { getLang, setLang, t } from "../lib/i18n.ts";
 import { setPalette, setThemeMode } from "../lib/theme.ts";
 import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedItemsUrl, feedPolicyLabels, feedStateReady, filtersAfterPresetSwitch, inheritedFilterLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, presetAfterSave, readFeedState, requestPreset, resyncPreset, shouldResyncUrl, tabChannels, writeFeedSearch, type FeedState } from "../lib/feedQuery.ts";
-import { configurationBase, configurationScope, readSearchState, readTab, readWorkspaceScope, searchUrl, tabUrl, type Tab, type WorkspaceScope } from "../lib/navigation.ts";
+import { configurationBase, configurationScope, isHighlightTab, meUrl, readMeSection, readSearchState, readTab, readWorkspaceScope, resolveNavigationRoute, searchUrl, tabUrl, type MeSection, type Tab, type WorkspaceScope } from "../lib/navigation.ts";
 import { guestAddBlock, guestBatch, guestBlocks, guestPatch, importGuestToAccount, selectGuestItems, readGuest, writeGuest, useBootstrap, type GuestState } from "../lib/session.ts";
 import { closedCount, guestIdsParam, guestVisibleTotal, staleHiddenIds } from "../lib/guestFilter.ts";
 import { shouldShowLoginWall } from "../lib/loginWall.ts";
@@ -80,6 +79,8 @@ function useApi<T>(url: string | null, scope = "", withAdminAuth = false): { dat
 
 export function useFeedController() {
   const [tab, setTab] = useState<Tab>(() => readTab(typeof location === "undefined" ? "" : location.hash));
+  const [meSection, setMeSection] = useState<MeSection>(() => readMeSection(typeof location === "undefined" ? "" : location.hash));
+  const [sourceDrawerOpen, setSourceDrawerOpen] = useState(false);
   // 首屏读取不解析未知 preset：频道配置回来之前，自定义频道不能被回落成第一个可见频道，
   // 否则回落值会写进 state 与地址栏，刷新后就永久丢了（见下方 feedReady 的整份重读）。
   const [initialFeed] = useState(() => readFeedState(typeof location === "undefined" ? "" : location.search, DEFAULT_CHANNELS, { resolveUnknownPreset: false }));
@@ -139,11 +140,17 @@ export function useFeedController() {
   useEffect(() => {
     fetch("/api/auth/check")
       .then((r) => r.json())
-      .then((j: { protected?: boolean; isAdmin?: boolean; adminHostAllowed?: boolean }) => {
+      .then(async (j: { protected?: boolean; isAdmin?: boolean; adminHostAllowed?: boolean }) => {
         const prot = Boolean(j.protected);
+        const hostAllowed = j.adminHostAllowed !== false;
         setProtectedMode(prot);
-        setAdminAuthed(Boolean(j.isAdmin));
-        setAdminEntryAllowed(j.adminHostAllowed !== false);
+        setAdminEntryAllowed(hostAllowed);
+        let isAdmin = Boolean(j.isAdmin);
+        const token = getToken();
+        if (prot && !isAdmin && hostAllowed && token) {
+          isAdmin = await verifyToken(token).catch(() => false);
+        }
+        setAdminAuthed(isAdmin);
       })
       .catch(() => undefined)
       .finally(() => setAuthChecked(true));
@@ -670,7 +677,7 @@ export function useFeedController() {
     overlayEpoch.current += 1;
     setDetail(null); setQuickBlock(null); setCmdOpen(false); setShortcutsOpen(false); setRelatedOpen(null); setRelatedMap({});
     setPushPreview(null); setBlockedPreview(null); setCatOpen(false); setMobileFilterBar(false);
-    setAuthOpen(false); setRssOpen(false); setWelcomeOpen(false); setPrefsOpen(false); setDetailError(null); setDetailLoading(false);
+    setAuthOpen(false); setRssOpen(false); setWelcomeOpen(false); setPrefsOpen(false); setSourceDrawerOpen(false); setDetailError(null); setDetailLoading(false);
   }, []);
 
   // 网页端视口曝光上报（IntersectionObserver）：
@@ -860,13 +867,63 @@ export function useFeedController() {
       // 用户的自建频道这时还没认出来，回落会把它当成不存在。
       // 就绪后必须校验：已删除的旧 key 原样发给服务端，只会被当成「未知 preset」退化成全站流。
       const next = readFeedState(location.search, channels, { resolveUnknownPreset: channelsStatus === "ready" });
-      setTab(readTab(location.hash)); setWorkspaceScope(readWorkspaceScope(location.search));
+      const nextScope = readWorkspaceScope(location.search);
+      const resolved = bootData && authChecked
+        ? resolveNavigationRoute({
+            hash: location.hash,
+            search: location.search,
+            siteMode: bootData.siteMode,
+            adminReady,
+            workspaceScope: nextScope,
+          })
+        : null;
+      if (resolved) {
+        if (resolved.redirectUrl) {
+          const nextUrl = location.pathname + resolved.redirectUrl;
+          if (nextUrl !== location.pathname + location.search + location.hash) {
+            history.replaceState(history.state, "", nextUrl);
+          }
+        }
+        setWorkspaceScope(resolved.workspaceScope ?? nextScope);
+        if (resolved.meSection) setMeSection(resolved.meSection);
+        setTab(resolved.tab);
+      } else {
+        setTab(readTab(location.hash));
+        setMeSection(readMeSection(location.hash));
+        setWorkspaceScope(nextScope);
+      }
       applyFeedState(next);
       closeOverlays();
     };
     window.addEventListener("popstate", restore); window.addEventListener("hashchange", restore);
     return () => { window.removeEventListener("popstate", restore); window.removeEventListener("hashchange", restore); };
-  }, [closeOverlays, applyFeedState, channels, channelsStatus]);
+  }, [closeOverlays, applyFeedState, channels, channelsStatus, bootData, authChecked, adminReady]);
+  const pendingGuardTabRef = useRef<Tab | null>(null);
+
+  // 路由守卫与旧 hash 映射：仅在 bootData 与 authChecked 都就绪后执行，避免加载期间误跳转
+  useEffect(() => {
+    if (typeof location === "undefined" || !bootData || !authChecked) return;
+    const resolved = resolveNavigationRoute({
+      hash: location.hash,
+      search: location.search,
+      siteMode: bootData.siteMode,
+      adminReady,
+      workspaceScope,
+    });
+    if (!resolved) return;
+    if (resolved.redirectUrl) {
+      const nextUrl = location.pathname + resolved.redirectUrl;
+      if (nextUrl !== location.pathname + location.search + location.hash) {
+        history.replaceState(history.state, "", nextUrl);
+      }
+    }
+    if (resolved.workspaceScope && resolved.workspaceScope !== workspaceScope) {
+      setWorkspaceScope(resolved.workspaceScope);
+    }
+    if (resolved.meSection) setMeSection(resolved.meSection);
+    pendingGuardTabRef.current = resolved.tab;
+    setTab(resolved.tab);
+  }, [bootData, authChecked, adminReady, workspaceScope]);
 
   // 频道配置到达（含 409 后的重载、失败后的重试）后，先把 preset 归一化，再放开取数与地址栏同步（feedReady）。
   // 归一化规则见 resyncPreset：首页按运行时第一个可见频道，显式/手动选过的只校验是否还存在。
@@ -882,15 +939,25 @@ export function useFeedController() {
   }, [channelsStatus, channels, feedSynced, preset, initialFeed.preset]);
 
   useEffect(() => {
-    // 只在真正拿到运行时配置、并且地址栏已按它重读之后才回写地址栏：
-    // 配置未回来时同步会把回落 preset 写进 URL；加载失败时 URL 原样保留（R1），等重试成功再校验。
-    if (channelsStatus !== "ready" || !feedSynced) return;
+    // 只在真正拿到运行时配置、并且地址栏已按它重读、且路由守卫已就绪后才回写地址栏：
+    // 否则 /#appearance、/#users 等旧 hash 在等待 bootstrap 时会被提早回写成 #feed 清掉。
+    if (channelsStatus !== "ready" || !feedSynced || !bootData || !authChecked) return;
+    if (pendingGuardTabRef.current !== null) {
+      if (pendingGuardTabRef.current !== tab) return;
+      pendingGuardTabRef.current = null;
+    }
     const p = new URLSearchParams(writeFeedSearch(location.search, feedState));
     if (workspaceScope === "site") p.set("workspace", "site"); else p.delete("workspace");
     const search = p.toString();
-    const url = tabUrl(location.pathname, search ? "?" + search : "", tab);
+    const queryPrefix = search ? "?" + search : "";
+    const url =
+      tab === "me"
+        ? meUrl(location.pathname, queryPrefix, meSection)
+        : tab === "search"
+          ? searchUrl(location.pathname, queryPrefix, searchSeed.q, searchSeed.sources)
+          : tabUrl(location.pathname, queryPrefix, tab);
     if (url !== location.pathname + location.search + location.hash) history.replaceState(history.state, "", url);
-  }, [feedState, tab, workspaceScope, channelsStatus, feedSynced]);
+  }, [feedState, tab, meSection, searchSeed.q, searchSeed.sources, workspaceScope, channelsStatus, feedSynced, bootData, authChecked]);
   const detailId = detail?.id;
   // 与列表口径（personalizeQueryFlag）保持一致：仅在「高分 + 个性化排序」生效且未暂停个人功能时请求加权分，
   // 避免 sort=newest 下列表显示原分、点开详情后闪烁跳出加权分且用户无法在菜单里关闭开关。
@@ -1129,39 +1196,55 @@ export function useFeedController() {
     sources: enabledSources.filter((s) => groupOfSource(s) === g.key),
   })).filter((g) => g.sources.length > 0);
 
-  // 公开区显示「资源流 / 今日热点 / 每日精选」，其余 Tab 只有进管理区后才出现
+  // 主侧栏仅保留 3 个一级入口：资源流 / 热点·精选 / 外部检索
+  const primaryTabs: { key: Tab; label: string; icon: typeof Activity; match?: (current: Tab) => boolean }[] = [
+    { key: "feed", label: t("资源流"), icon: Activity },
+    { key: "hot", label: t("热点·精选"), icon: Flame, match: isHighlightTab },
+    { key: "search", label: t("外部检索"), icon: Globe },
+  ];
+
+  // 全量页签表：用于顶栏面包屑与命令面板
   const tabs: { key: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { key: "feed", label: t("资源流"), icon: Activity },
     { key: "hot", label: t("今日热点"), icon: Flame },
     { key: "digest", label: t("每日精选"), icon: Radar },
     { key: "search", label: t("外部检索"), icon: Globe },
-    ...(me ? [{ key: "me" as Tab, label: t("账号与通知"), icon: User }] : []),
-    ...(!adminReady && me ? [
-      { key: "rules" as Tab, label: t("我的订阅与屏蔽"), icon: ShieldBan, badge: blockRules.data?.rules.length },
-      { key: "push" as Tab, label: t("我的推送规则"), icon: Zap, badge: push.data?.stats.queued },
-    ] : []),
+    { key: "me", label: t("个人中心"), icon: User },
     ...(adminReady ? ADMIN_ENTRIES.map((entry) => ({
       ...entry,
-      label: entry.key === "rules" ? effectiveScope === "personal" ? t("我的订阅与屏蔽") : t("全站订阅与屏蔽")
-        : entry.key === "push" ? effectiveScope === "personal" ? t("我的推送规则") : t("全站推送规则") : entry.label,
+      label: entry.key === "rules" ? t("全站订阅与屏蔽") : entry.key === "push" ? t("全站推送规则") : entry.label,
       badge: entry.key === "rules" ? blockRules.data?.rules.length : entry.key === "push" ? push.data?.stats.queued : undefined,
-    })) : [{ key: "admin" as const, label: t("管理区"), icon: Lock }]),
+    })) : []),
+    { key: "admin" as const, label: isPublicSite ? t("管理工作台") : t("设置"), icon: isPublicSite ? Lock : Settings },
   ];
-  const navigationGroup = (key: Tab) => key === "me" || ((key === "rules" || key === "push") && effectiveScope === "personal") ? t("个人空间") : t("站点管理");
+  const navigationGroup = (key: Tab) => key === "me" ? t("个人空间") : t("站点管理");
 
-  const handleTab = (key: Tab, feedPatch: Partial<FeedState> = {}) => {
+  const handleTab = useCallback((key: Tab, feedPatch: Partial<FeedState> = {}, targetScopeOverride?: WorkspaceScope) => {
     const nextFeed = { ...feedState, search: search.trim(), ...feedPatch };
     // 切 tab 时把当前 feed 状态写回地址栏：preset 始终显式写入（见 writeFeedSearch），
-    // 所以切到「今日热点」再回来不会丢频道；还没就绪时只切 hash，不动 feed 参数。
+    // 所以切到「热点·精选」再回来不会丢频道；还没就绪时只切 hash，不动 feed 参数。
     const p = new URLSearchParams(feedReady ? writeFeedSearch(location.search, nextFeed) : location.search);
-    const targetScope = key === "admin" ? "site" : workspaceScope;
+    const targetScope: WorkspaceScope = targetScopeOverride ?? (key === "admin" || (isPublicSite && adminReady && (key === "site" || key === "ops" || key === "ai")) ? "site" : key === "me" ? "personal" : workspaceScope);
     if (targetScope === "site") p.set("workspace", "site"); else p.delete("workspace");
     const queryString = p.toString();
-    const url = tabUrl(location.pathname, queryString ? "?" + queryString : "", key);
+    const queryPrefix = queryString ? "?" + queryString : "";
+    const url = key === "me" ? meUrl(location.pathname, queryPrefix, meSection) : tabUrl(location.pathname, queryPrefix, key);
     if (url !== location.pathname + location.search + location.hash) history.pushState(history.state, "", url);
-    if (key === "admin") setWorkspaceScope("site");
+    if (targetScope !== workspaceScope) setWorkspaceScope(targetScope);
     applyFeedState(nextFeed); closeOverlays(); setTab(key);
-  };
+  }, [adminReady, applyFeedState, closeOverlays, feedReady, feedState, isPublicSite, meSection, search, workspaceScope]);
+
+  const handleMeSection = useCallback((section: MeSection) => {
+    const p = new URLSearchParams(feedReady ? writeFeedSearch(location.search, feedState) : location.search);
+    p.delete("workspace");
+    const queryString = p.toString();
+    const url = meUrl(location.pathname, queryString ? "?" + queryString : "", section);
+    if (url !== location.pathname + location.search + location.hash) history.pushState(history.state, "", url);
+    setWorkspaceScope("personal");
+    setMeSection(section);
+    closeOverlays();
+    setTab("me");
+  }, [closeOverlays, feedReady, feedState]);
   const changeWorkspace = (next: WorkspaceScope) => {
     const p = new URLSearchParams(feedReady ? writeFeedSearch(location.search, feedState) : location.search);
     if (next === "site") p.set("workspace", "site"); else p.delete("workspace");
@@ -1272,6 +1355,7 @@ export function useFeedController() {
     if (!cmdOpen) return [];
     const list: CommandItem[] = [];
     for (const item of tabs) {
+      if (isPublicSite && !adminReady && item.key === "admin") continue;
       list.push({
         id: `tab:${item.key}`,
         group: t("导航"),
@@ -1279,6 +1363,24 @@ export function useFeedController() {
         keywords: item.key,
         run: () => handleTab(item.key),
       });
+    }
+    if (me || !isPublicSite) {
+      for (const [sec, label] of [
+        ["account", t("账号与密码")],
+        ["rules", t("订阅与屏蔽")],
+        ["push", t("推送规则")],
+        ["bot", t("Bot 接入")],
+        ["rss", t("个人 RSS")],
+        ["appearance", t("外观设置")],
+      ] as const) {
+        list.push({
+          id: `me:${sec}`,
+          group: t("个人中心"),
+          label,
+          keywords: `me ${sec}`,
+          run: () => handleMeSection(sec),
+        });
+      }
     }
     for (const ch of channelTabs) {
       list.push({
@@ -1296,13 +1398,14 @@ export function useFeedController() {
       { id: "view:compact", group: t("视图与操作"), label: t("紧凑列表"), keywords: "list compact", run: () => { handleTab("feed"); updateViewMode("compact"); } },
       { id: "view:grid2", group: t("视图与操作"), label: t("双列卡片"), keywords: "grid2 cards", run: () => { handleTab("feed"); updateViewMode("grid2"); } },
       { id: "view:grid3", group: t("视图与操作"), label: t("三列卡片"), keywords: "grid3 cards", run: () => { handleTab("feed"); updateViewMode("grid3"); } },
+      { id: "action:sources", group: t("视图与操作"), label: t("快捷视图与数据源"), keywords: "sources filter drawer", run: () => { handleTab("feed"); setSourceDrawerOpen(true); } },
       { id: "action:refresh", group: t("视图与操作"), label: t("刷新数据"), keywords: "refresh reload", run: refreshAll },
       { id: "action:shortcuts", group: t("视图与操作"), label: t("键盘快捷键"), hint: "?", keywords: "shortcuts help keyboard", run: () => setShortcutsOpen(true) },
       { id: "theme:light", group: t("外观与主题"), label: t("切换到浅色模式"), keywords: "light theme", run: () => setThemeMode("light") },
       { id: "theme:dark", group: t("外观与主题"), label: t("切换到深色模式"), keywords: "dark theme", run: () => setThemeMode("dark") },
       { id: "theme:system", group: t("外观与主题"), label: t("跟随系统"), keywords: "system auto theme", run: () => setThemeMode("system") },
       { id: "palette:classic", group: t("配色风格"), label: t("经典冷灰"), hint: t("冷灰导轨 · 靛青焦点"), keywords: "classic slate indigo palette", run: () => setPalette("classic") },
-      { id: "palette:liquid-glass", group: t("配色风格"), label: t("液态玻璃"), hint: t("透亮磨砂 · 追光微动"), keywords: "liquid glass frosted blur palette", run: () => setPalette("liquid-glass") },
+      { id: "palette:liquid-glass", group: t("配色风格"), label: t("实验视觉：液态玻璃"), hint: t("磨砂动态背景（WebGL2）"), keywords: "liquid glass experimental webgl2 palette", run: () => setPalette("liquid-glass") },
       { id: "lang:toggle", group: t("外观与主题"), label: t("切换界面语言：{lang}", { lang: getLang() === "zh" ? "English" : "中文" }), keywords: "language i18n zh en", run: () => setLang(getLang() === "zh" ? "en" : "zh") }, // i18n-ignore 语言自称不翻译
     );
     if (exportUrl) {
@@ -1319,7 +1422,7 @@ export function useFeedController() {
       });
     }
     return list;
-  }, [cmdOpen, channelTabs, exportUrl, handleTab, refreshAll, sources.data?.sources, switchPreset, tabs, updateViewMode]);
+  }, [adminReady, channelTabs, cmdOpen, exportUrl, handleMeSection, handleTab, isPublicSite, me, refreshAll, sources.data?.sources, switchPreset, tabs, updateViewMode]);
 
   return {
     tab,
@@ -1545,7 +1648,13 @@ export function useFeedController() {
     currentIndex,
     enabledSources,
     grouped,
+    primaryTabs,
     tabs,
+    meSection,
+    setMeSection,
+    handleMeSection,
+    sourceDrawerOpen,
+    setSourceDrawerOpen,
     navigationGroup,
     handleTab,
     changeWorkspace,

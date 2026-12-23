@@ -7,6 +7,7 @@ export type ConfirmRequest = {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  disabled?: boolean;
 };
 
 /** 站内确认弹窗：替代浏览器原生确认框（复用 Dialog.tsx 的焦点圈定与 Escape 关闭）。 */
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   danger,
+  disabled = false,
   onConfirm,
   onCancel,
 }: ConfirmRequest & { onConfirm: () => void; onCancel: () => void }) {
@@ -26,17 +28,18 @@ export function ConfirmDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
+            className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 transition-colors hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
           >
             {cancelLabel ?? t("取消")}
           </button>
           <button
             type="button"
+            disabled={disabled}
             onClick={onConfirm}
             className={
               danger
-                ? "rounded-lg bg-alert px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90"
-                : "rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
+                ? "rounded-lg bg-alert-solid px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-alert-solid-hover active:bg-alert-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-ink-200 disabled:text-ink-500"
+                : "rounded-lg bg-solid px-3 py-1.5 text-[12px] font-medium text-on-solid transition-colors hover:bg-solid-hover active:bg-solid-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-ink-200 disabled:text-ink-500"
             }
           >
             {confirmLabel ?? t("确认")}

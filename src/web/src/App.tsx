@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { ChevronRight, Github, Loader2, RefreshCw } from "lucide-react";
+import { ChevronRight, Github, LayoutGrid, Loader2, RefreshCw } from "lucide-react";
 import { AdminGate, AdminStatusBar } from "./components/AdminGate.tsx";
 import { AppShell } from "./components/AppShell.tsx";
 import { FeedWorkspace } from "./components/FeedWorkspace.tsx";
@@ -7,8 +7,8 @@ import { PanelHost } from "./components/PanelHost.tsx";
 import { ModalHost } from "./components/ModalHost.tsx";
 import { GlassEffects } from "./components/GlassEffects.tsx";
 import { LoginWall } from "./components/LoginWall.tsx";
-import { WorkspaceScopeBar } from "./components/WorkspaceScope.tsx";
 import { t } from "./lib/i18n.ts";
+import { isHighlightTab } from "./lib/navigation.ts";
 import { ADMIN_ENTRIES, ADMIN_TABS, REPO_URL } from "./lib/shellConstants.ts";
 import { useFeedController } from "./hooks/useFeedController.ts";
 
@@ -20,14 +20,15 @@ import { useFeedController } from "./hooks/useFeedController.ts";
 export function App() {
   const controller = useFeedController();
   const {
-    tab, bootData, wallScreen, authHash, handleTab, refreshAll, items, stats,
-    effectiveScope, isPublicSite, me, adminReady, protectedMode, adminAuthed, setAdminAuthed,
+    tab, meSection, bootData, wallScreen, authHash, handleTab, refreshAll, items, stats,
+    isPublicSite, adminReady, protectedMode, setAdminAuthed,
     adminEntryAllowed, authChecked, configurationError, configurationLoading, canConfigure,
-    subs, blockRules, push, changeWorkspace, setWorkspaceScope, tabs,
+    subs, blockRules, push, setWorkspaceScope, tabs,
   } = controller;
 
   // 登录墙：未登录访客只看得到登录页，工作台一个节点都不渲染（首屏就是登录）
   if (wallScreen && bootData) return <LoginWall boot={bootData} initialHash={authHash} onAdmin={() => handleTab("admin")} />;
+  const isAdminArea = ADMIN_TABS.has(tab) || tab === "admin";
   return (
     <div className="workspace-shell flex min-h-screen flex-col bg-surface lg:flex-row">
       <GlassEffects routeKey={tab} />
@@ -39,17 +40,39 @@ export function App() {
         {tab !== "feed" && (
         <header className="sticky top-0 z-20 hidden h-12 items-center justify-between gap-4 border-b border-ink-200 bg-surface px-6 lg:flex">
           <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span className="text-ink-500">{tab === "me" || ((tab === "rules" || tab === "push") && effectiveScope === "personal") ? t("个人空间") : ADMIN_TABS.has(tab) || tab === "admin" ? t("管理工作台") : t("公开内容")}</span>
+            <span className="text-ink-500">
+              {tab === "me"
+                ? t("个人中心")
+                : isAdminArea
+                  ? (isPublicSite ? t("管理工作台") : t("站点设置"))
+                  : isHighlightTab(tab)
+                    ? t("热点·精选")
+                    : t("公开内容")}
+            </span>
             <ChevronRight size={12} className="text-ink-300" />
-            <span className="font-medium text-ink-900">{tabs.find((t) => t.key === tab)?.label ?? t("管理区")}</span>
+            <span className="font-medium text-ink-900">
+              {tab === "me"
+                ? {
+                    account: t("账号与密码"),
+                    rules: t("订阅与屏蔽"),
+                    push: t("推送规则"),
+                    bot: t("Bot 接入"),
+                    rss: t("个人 RSS"),
+                    appearance: t("外观设置"),
+                  }[meSection]
+                : tab === "admin"
+                  ? t("概览")
+                  : (tabs.find((item) => item.key === tab)?.label ?? t("设置"))}
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-500">
             <button
               type="button"
               onClick={refreshAll}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ink-200 bg-surface text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-950"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-ink-600 transition-colors hover:bg-canvas-subtle hover:text-ink-950"
               title={t("刷新数据")}
+              aria-label={t("刷新数据")}
             >
               <RefreshCw size={13} className={items.loading ? "animate-spin" : ""} />
             </button>
@@ -63,17 +86,34 @@ export function App() {
           {(ADMIN_TABS.has(tab) || tab === "admin") && protectedMode && adminReady && (
             <AdminStatusBar onLogout={() => setAdminAuthed(false)} />
           )}
-          {(ADMIN_TABS.has(tab) || tab === "admin") && <WorkspaceScopeBar
-            scope={tab === "rules" || tab === "push" ? effectiveScope : "site"}
-            subject={tab === "rules" ? "rules" : tab === "push" ? "push" : "admin"}
-            canSwitch={Boolean(isPublicSite && me && (tab === "rules" || tab === "push"))}
-            siteAllowed={adminReady} onChange={changeWorkspace} onOpenProfile={() => handleTab("me")}
-          />}
-          {configurationError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-alert-subtle p-3 text-[13px] text-alert">
+          {isAdminArea && adminReady && (
+            <nav className="subnav-tabs no-scrollbar mb-4" aria-label={t("设置导航")}>
+              <button
+                type="button"
+                aria-current={tab === "admin" ? "page" : undefined}
+                onClick={() => handleTab("admin", {}, "site")}
+              >
+                <LayoutGrid size={13} className={tab === "admin" ? "text-accent" : "text-ink-400"} aria-hidden="true" />
+                <span>{t("概览")}</span>
+              </button>
+              {ADMIN_ENTRIES.map((entry) => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  aria-current={tab === entry.key ? "page" : undefined}
+                  onClick={() => handleTab(entry.key, {}, "site")}
+                >
+                  <entry.icon size={13} className={tab === entry.key ? "text-accent" : "text-ink-400"} aria-hidden="true" />
+                  <span>{entry.label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+          {configurationError && isAdminArea && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-alert-subtle p-3 text-[13px] text-alert">
             <span>{t("配置加载失败：")}{configurationError}</span>
             <button type="button" className="font-medium underline" onClick={() => { subs.reload(); blockRules.reload(); push.reload(); }}>{t("重新加载")}</button>
           </div>}
-          {canConfigure && configurationLoading && <div role="status" aria-label={t("配置加载中")} className="space-y-4 py-6">
+          {canConfigure && configurationLoading && isAdminArea && <div role="status" aria-label={t("配置加载中")} className="space-y-4 py-6">
             <div className="h-4 w-40 rounded bg-ink-100" /><div className="h-24 rounded bg-surface-muted" /><div className="h-24 rounded bg-surface-muted" />
           </div>}
           <Suspense
@@ -83,19 +123,21 @@ export function App() {
               </div>
             }
           >
-          {(tab === "admin" || (ADMIN_TABS.has(tab) && !((tab === "rules" || tab === "push") ? canConfigure : adminReady))) && (
+          {(tab === "admin" || (ADMIN_TABS.has(tab) && !adminReady)) && (
             <AdminGate protectedMode={protectedMode} authChecked={authChecked} entryAllowed={adminEntryAllowed} onAuthChange={setAdminAuthed}>
               <div className="admin-entries grid gap-x-8 sm:grid-cols-2">
                 {ADMIN_ENTRIES.map((entry) => (
                   <button
                     key={entry.key}
                     type="button"
-                    onClick={() => { setWorkspaceScope("site"); handleTab(entry.key); }}
+                    onClick={() => { setWorkspaceScope("site"); handleTab(entry.key, {}, "site"); }}
                     className="admin-entry flex flex-col items-start gap-1.5 py-4 text-left transition-colors hover:border-ink-400"
                   >
                     <entry.icon size={16} className="text-accent" />
                     <span className="text-[14px] font-semibold text-ink-950">{entry.label}</span>
-                    <span className="text-[12px] leading-relaxed text-ink-500">{entry.desc}</span>
+                    <span className="text-[12px] leading-relaxed text-ink-500">
+                      {!isPublicSite && entry.key === "site" ? t("访问权限、公告与版本") : entry.desc}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -108,7 +150,22 @@ export function App() {
 
         <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-ink-200 px-3.5 py-3 text-[12px] text-ink-400 sm:px-6">
           <span>{t("资源雷达 · 多源聚合 · 浏览筛选与通知配置独立")}</span>
-          <a href={REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink-500 hover:text-accent" aria-label={t("GitHub 主仓库")}><Github size={12} /> GitHub</a>
+          <div className="flex items-center gap-3">
+            <a href={REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink-500 hover:text-accent" aria-label={t("GitHub 主仓库")}><Github size={12} /> GitHub</a>
+            {isPublicSite && (
+              <a
+                href="#admin"
+                data-tour="settings"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleTab("admin");
+                }}
+                className="footer-admin-link inline-flex items-center text-[11px] text-ink-400 transition-colors hover:text-ink-700"
+              >
+                {adminReady ? t("管理工作台") : t("管理")}
+              </a>
+            )}
+          </div>
           <span className="font-mono tabular-nums">
             {t("{active} 条在库 · {unread} 条未读", { active: stats.data?.totals.active ?? 0, unread: stats.data?.totals.unread ?? 0 })}
           </span>

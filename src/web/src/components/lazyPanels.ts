@@ -12,3 +12,4 @@ export const UserPushPanel = lazy(async () => ({ default: (await import("./UserP
 export const BotAccessPanel = lazy(async () => ({ default: (await import("./BotAccessPanel.tsx")).BotAccessPanel }));
 export const ChannelsPanel = lazy(async () => ({ default: (await import("./ChannelsPanel.tsx")).ChannelsPanel }));
 export const PreferencesPanel = lazy(async () => ({ default: (await import("./PreferencesPanel.tsx")).PreferencesPanel }));
+export const MePanel = lazy(async () => ({ default: (await import("./MePanel.tsx")).MePanel }));

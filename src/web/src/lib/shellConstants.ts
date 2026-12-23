@@ -3,9 +3,9 @@ import { t } from "./i18n.ts";
 import type { Tab } from "./navigation.ts";
 
 export const REPO_URL = "https://github.com/ZiChuanLan/freebie-radar";
-// 移动端顶栏图标按钮统一尺寸，5 个并排也不挤
+// 侧栏与移动端顶栏图标按钮统一尺寸（移动端在 CSS 中放宽到 44px 触控热区）
 export const ICON_BTN =
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ink-200 bg-surface text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-950";
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-600 transition-colors hover:bg-canvas-subtle hover:text-ink-950";
 export const ADMIN_TABS = new Set<Tab>(["rules", "push", "ai", "ops", "site", "bot"]);
 export const ADMIN_ENTRIES = [
   { key: "rules" as const, label: t("订阅与屏蔽"), desc: t("关键词订阅、屏蔽词防火墙"), icon: ShieldBan },

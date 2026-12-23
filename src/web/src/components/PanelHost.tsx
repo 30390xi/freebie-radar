@@ -1,17 +1,18 @@
+import { Flame, Radar } from "lucide-react";
 import { SearchPage } from "./SearchPage.tsx";
-import { AiPanel, BotAccessPanel, ChannelsPanel, DigestPanel, HotPanel, OpsPanel, PreferencesPanel, PushPanel, RulesPanel, SiteAdminPanel, UserPushPanel } from "./lazyPanels.ts";
-import { AccountPanel } from "./AccountPanel.tsx";
+import { AiPanel, BotAccessPanel, ChannelsPanel, DigestPanel, HotPanel, MePanel, OpsPanel, PushPanel, RulesPanel, SiteAdminPanel } from "./lazyPanels.ts";
 import { adminAuthHeaders } from "../lib/auth.ts";
 import { t } from "../lib/i18n.ts";
+import { isHighlightTab } from "../lib/navigation.ts";
 import { formatInterval } from "../lib/sources.ts";
-import { DEFAULT_FEED_STATE, personalPreferencePaths } from "../lib/feedQuery.ts";
+import { DEFAULT_FEED_STATE } from "../lib/feedQuery.ts";
 import { sourceName } from "../lib/sourceNames.ts";
 import type { Item, PushPreview, PushSettings } from "../types.ts";
 import type { FeedController } from "../hooks/useFeedController.ts";
 
-/** 资源流之外的面板挂载：外部检索、热点、日报、规则、推送、AI、账号、站点、Bot、运维。 */
+/** 资源流之外的面板挂载：外部检索、热点·精选、个人中心、管理台各面板。 */
 export function PanelHost({ controller }: { controller: FeedController }) {
-  const { tab, channels, defaultChannels, channelsVersion, channelsConfigError, channelsStatus, detail, setDetail, setQuickBlock, adminReady, reloadChannels, boot, bootData, me, presets, isPublicSite, guestHidden, setAuthOpen, setAuthHash, personalSuspended, canLike, search, source, categories, sort, preset, searchSeed, notify, copyCode, resolveChannelKey, stats, items, effectiveScope, rulesBase, pushBase, canConfigure, configScopeKey, subs, sources, runs, blockRules, digests, hotHours, setHotHours, hotScope, setHotScope, hot, push, ai, pushLogs, configurationError, configurationLoading, pushPreview, setPushPreview, pickedDate, setPickedDate, digestDetail, blockedPreview, setBlockedPreview, setDetailNonce, overlayEpoch, detailPersonalSuffix, patch, addRule, addSubscription, removeSubscription, refreshAll, handleTab, handleChannelsSaved } = controller;
+  const { tab, meSection, handleMeSection, channels, defaultChannels, channelsVersion, channelsConfigError, channelsStatus, detail, setDetail, setQuickBlock, adminReady, reloadChannels, boot, bootData, me, presets, isPublicSite, guestHidden, setAuthOpen, setAuthHash, personalSuspended, canLike, search, source, categories, sort, preset, searchSeed, notify, copyCode, resolveChannelKey, stats, items, effectiveScope, rulesBase, pushBase, canConfigure, configScopeKey, subs, sources, runs, blockRules, digests, hotHours, setHotHours, hotScope, setHotScope, hot, push, ai, pushLogs, configurationError, configurationLoading, pushPreview, setPushPreview, pickedDate, setPickedDate, digestDetail, blockedPreview, setBlockedPreview, setDetailNonce, overlayEpoch, detailPersonalSuffix, patch, addRule, addSubscription, removeSubscription, refreshAll, handleTab, handleChannelsSaved, query } = controller;
   return (
     <>
           {tab === "search" && (
@@ -20,6 +21,30 @@ export function PanelHost({ controller }: { controller: FeedController }) {
               initialQuery={searchSeed.q}
               initialSources={searchSeed.sources}
             />
+          )}
+          {isHighlightTab(tab) && (
+            <div className="highlights-panel mx-auto max-w-[1160px] space-y-4">
+              <div className="subnav-tabs no-scrollbar" role="tablist" aria-label={t("热点与精选切换")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "hot"}
+                  onClick={() => handleTab("hot")}
+                >
+                  <Flame size={14} className={tab === "hot" ? "text-accent" : "text-ink-400"} aria-hidden="true" />
+                  <span>{t("今日热点")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "digest"}
+                  onClick={() => handleTab("digest")}
+                >
+                  <Radar size={14} className={tab === "digest" ? "text-accent" : "text-ink-400"} aria-hidden="true" />
+                  <span>{t("每日精选")}</span>
+                </button>
+              </div>
+            </div>
           )}
           {tab === "hot" && (
             <HotPanel
@@ -101,7 +126,7 @@ export function PanelHost({ controller }: { controller: FeedController }) {
             />
           )}
 
-          {canConfigure && !configurationLoading && !configurationError && tab === "rules" && (
+          {adminReady && canConfigure && !configurationLoading && !configurationError && tab === "rules" && (
             <RulesPanel
               key={configScopeKey}
               allowRegex={effectiveScope === "site" && adminReady}
@@ -164,7 +189,7 @@ export function PanelHost({ controller }: { controller: FeedController }) {
             />
           )}
 
-          {pushBase && !configurationLoading && !configurationError && tab === "push" && (
+          {adminReady && pushBase && !configurationLoading && !configurationError && tab === "push" && (
             <PushPanel
               key={configScopeKey}
               payload={push.data}
@@ -238,25 +263,22 @@ export function PanelHost({ controller }: { controller: FeedController }) {
             />
           )}
 
-          {tab === "me" && !me && bootData && <div className="space-y-3 py-10">
-            <h2 className="text-[17px] font-semibold text-ink-950">{t("登录后查看账号与通知")}</h2>
-            <p className="text-[13px] text-ink-500">{t("未登录时，收藏和屏蔽保存在当前浏览器中。")}</p>
-            {bootData.loginEnabled && <button type="button" className="rounded-md bg-solid px-4 py-2 text-[13px] text-on-solid" onClick={() => { setAuthHash(null); setAuthOpen(true); }}>{t("登录")}</button>}
-            <button type="button" className="scope-link ml-3" onClick={() => handleTab("feed")}>{t("回到资源流")}</button>
-          </div>}
-          {me && tab === "me" && bootData && (
-            <div className="space-y-3">
-              <AccountPanel boot={bootData} />
-              {!personalSuspended && (
-                <PreferencesPanel
-                  key={`prefs-${me.id}`}
-                  endpoint={personalPreferencePaths(true).preferences}
-                  onSaved={() => { items.reload(); setDetailNonce((n) => n + 1); }}
-                />
-              )}
-              <UserPushPanel key={me.id} boot={bootData} />
-              {!personalSuspended && <BotAccessPanel key={`bot-${me.id}`} mode="personal" />}
-            </div>
+          {tab === "me" && bootData && (
+            <MePanel
+              section={meSection}
+              onSectionChange={handleMeSection}
+              boot={bootData}
+              currentQuery={query}
+              channels={channels}
+              sources={sources.data?.sources ?? []}
+              personalSuspended={personalSuspended}
+              onNotify={notify}
+              onLogin={() => { setAuthHash(null); setAuthOpen(true); }}
+              onOpenFeed={() => handleTab("feed")}
+              onOpenSiteSettings={!isPublicSite ? () => handleTab("admin") : undefined}
+              onOpenItem={() => setDetailNonce((n) => n + 1)}
+              onFeedChanged={() => { items.reload(); stats.reload(); }}
+            />
           )}
           {adminReady && tab === "site" && (
             <ChannelsPanel
@@ -271,7 +293,7 @@ export function PanelHost({ controller }: { controller: FeedController }) {
               onNotify={notify}
             />
           )}
-          {adminReady && tab === "site" && <SiteAdminPanel onPublicConfigChange={boot.reload} />}
+          {adminReady && tab === "site" && <SiteAdminPanel siteMode={bootData?.siteMode ?? "selfhost"} onPublicConfigChange={boot.reload} />}
           {adminReady && tab === "bot" && <BotAccessPanel mode="admin" isPublicSite={isPublicSite} />}
           {adminReady && tab === "ops" && (
             <OpsPanel

@@ -14,6 +14,7 @@ export type Palette = "classic" | "liquid-glass";
 
 const STORAGE_KEY = "radar_theme";
 const PALETTE_STORAGE_KEY = "radar_palette";
+const EXPERIMENTAL_VISUAL_KEY = "radar_experimental_visual";
 const MEDIA = "(prefers-color-scheme: dark)";
 
 export function getThemeMode(): ThemeMode {
@@ -29,7 +30,17 @@ export function getThemeMode(): ThemeMode {
 export function getPalette(): Palette {
   try {
     const saved = localStorage.getItem(PALETTE_STORAGE_KEY);
-    if (saved === "classic" || saved === "liquid-glass") return saved;
+    if (saved === "liquid-glass") {
+      if (localStorage.getItem(EXPERIMENTAL_VISUAL_KEY) === "1") return "liquid-glass";
+      // PR-08 起液态玻璃/WebGL2 改为实验视觉可选项；旧版保存值无显式开关标记时安全回退 classic
+      try {
+        localStorage.setItem(PALETTE_STORAGE_KEY, "classic");
+      } catch {
+        // 忽略只读存储
+      }
+      return "classic";
+    }
+    if (saved === "classic") return "classic";
   } catch {
     // 隐私模式下回落默认风格
   }
@@ -80,6 +91,11 @@ export function setThemeMode(mode: ThemeMode): ResolvedTheme {
 export function setPalette(palette: Palette): Palette {
   try {
     localStorage.setItem(PALETTE_STORAGE_KEY, palette);
+    if (palette === "liquid-glass") {
+      localStorage.setItem(EXPERIMENTAL_VISUAL_KEY, "1");
+    } else {
+      localStorage.removeItem(EXPERIMENTAL_VISUAL_KEY);
+    }
   } catch {
     // 存不下就只在本次会话生效
   }

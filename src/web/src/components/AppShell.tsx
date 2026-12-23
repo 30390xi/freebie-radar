@@ -8,26 +8,36 @@ import {
   MoreHorizontal,
   RefreshCw,
   Search,
+  Settings,
+  SlidersHorizontal,
   User,
   X,
 } from "lucide-react";
 import { t } from "../lib/i18n.ts";
-import { ICON_BTN, REPO_URL } from "../lib/shellConstants.ts";
+import { ADMIN_TABS, ICON_BTN, REPO_URL } from "../lib/shellConstants.ts";
 import { SECONDARY_VIEWS } from "../lib/channels.ts";
 import { importGuestToAccount } from "../lib/session.ts";
 import { DEFAULT_FEED_STATE } from "../lib/feedQuery.ts";
 import { searchUrl } from "../lib/navigation.ts";
+import { sourceName } from "../lib/sourceNames.ts";
 import { LangSwitch } from "./LangSwitch.tsx";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { MobileNav } from "./MobileNav.tsx";
 import type { FeedController } from "../hooks/useFeedController.ts";
 
-/** 左侧连续导轨（移动端为顶部收拢区）：品牌行、搜索、导航、数据源树。 */
+/** 左侧连续导轨（移动端为顶部收拢区）：品牌行、搜索、3 个一级入口、已选数据源指示与模式底栏。 */
 export function AppShell({ controller }: { controller: FeedController }) {
-  const { tab, setTab, bootData, me, isPublicSite, setAuthOpen, setAuthHash, setWelcomeOpen, setRssOpen, guest, syncGuest, logout, search, setSearch, debounced, setDebounced, preset, searchRef, setSearchSeed, notify, stats, items, closedTotal, sources, blockRules, refreshAll, handleTab, exportUrl } = controller;
+  const { tab, setTab, bootData, me, isPublicSite, setAuthOpen, setAuthHash, setWelcomeOpen, setRssOpen, guest, syncGuest, logout, search, setSearch, debounced, setDebounced, preset, source, setSource, setSourceDrawerOpen, searchRef, setSearchSeed, notify, stats, items, closedTotal, enabledSources, blockRules, refreshAll, handleTab, exportUrl } = controller;
 
-  // 说明/RSS 入口：桌面侧栏与移动端品牌行共用同一份按钮，避免复制两份标记
+  const activeSecondaryView = SECONDARY_VIEWS.find((v) => v.key === preset);
+  const sourceIndicator = source
+    ? sourceName(source)
+    : activeSecondaryView
+      ? activeSecondaryView.label
+      : t("全部来源 ({n})", { n: enabledSources.length });
+
+  // 说明/RSS 入口：桌面侧栏共用
   const helpRssNode = (
     <>
       <button
@@ -35,6 +45,7 @@ export function AppShell({ controller }: { controller: FeedController }) {
         onClick={() => setWelcomeOpen(true)}
         className={ICON_BTN}
         title={t("站点说明与使用提示")}
+        aria-label={t("站点说明与使用提示")}
       >
         <BookOpen size={14} />
       </button>
@@ -44,13 +55,14 @@ export function AppShell({ controller }: { controller: FeedController }) {
         data-tour="rss"
         className={ICON_BTN}
         title={t("RSS 订阅地址")}
+        aria-label={t("RSS 订阅地址")}
       >
         <Globe2 size={14} />
       </button>
     </>
   );
 
-  // 主仓库入口：GitHub 图标，移动端品牌行与桌面侧栏都用它
+  // 主仓库入口：GitHub 图标
   const githubNode = (
     <a
       href={REPO_URL}
@@ -64,14 +76,13 @@ export function AppShell({ controller }: { controller: FeedController }) {
     </a>
   );
 
-  // 界面语言与主题：桌面侧栏第二行与移动端品牌行各放一个
   const langNode = <LangSwitch className={ICON_BTN} />;
   const themeNode = <ThemeSwitch className={ICON_BTN} />;
 
   // 账号态：移动端放进导航行右侧，桌面端留在侧栏第二行
   const accountNode = me ? (
-    <div className="flex min-w-0 items-center gap-1">
-      <button type="button" onClick={() => handleTab("me")} aria-label={t("打开个人中心")} title={t("个人中心与推送渠道")} className="flex min-w-0 items-center gap-1 rounded hover:bg-ink-100">
+    <div className="flex min-w-0 items-center gap-1 lg:flex-1 lg:justify-between">
+      <button type="button" onClick={() => handleTab("me")} aria-label={t("打开个人中心")} title={t("个人中心")} className="flex min-w-0 items-center gap-1 rounded px-1 py-0.5 hover:bg-canvas-subtle">
       {me.avatarUrl ? (
         <img src={me.avatarUrl} alt="" width={24} height={24} referrerPolicy="no-referrer" className="h-6 w-6 shrink-0 rounded-full border border-ink-200" />
       ) : (
@@ -89,8 +100,9 @@ export function AppShell({ controller }: { controller: FeedController }) {
       <button
         type="button"
         onClick={() => void logout()}
-        className="shrink-0 rounded p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-900"
+        className="shrink-0 rounded p-1 text-ink-400 hover:bg-canvas-subtle hover:text-ink-900"
         title={t("退出登录")}
+        aria-label={t("退出登录")}
       >
         <LogOut size={12} />
       </button>
@@ -102,62 +114,65 @@ export function AppShell({ controller }: { controller: FeedController }) {
         setAuthHash(null);
         setAuthOpen(true);
       }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-solid px-2 py-1 text-[12px] font-medium whitespace-nowrap text-on-solid hover:bg-solid-hover"
-      title={t("用 LINUX DO 登录")}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-solid px-2.5 py-1 text-[12px] font-medium whitespace-nowrap text-on-solid hover:bg-solid-hover lg:w-full lg:justify-center lg:py-1.5"
+      title={t("登录")}
     >
       <User size={12} /> {t("登录")}
     </button>
   ) : null;
 
-  // 快捷视图 + 数据源树：桌面在侧栏常驻，移动端折进「筛选」面板里
-
-
   return (
-      <aside className="workspace-rail w-full shrink-0 border-b border-ink-200 bg-canvas px-3.5 py-2 lg:flex lg:w-[240px] lg:flex-col lg:gap-4 lg:border-r lg:border-b-0 lg:px-3 lg:py-4">
-        {/* 品牌行：说明/RSS/GitHub/导出/刷新 全部收进这一行，省掉整条第二栏 */}
+      <aside className="workspace-rail w-full shrink-0 border-b border-ink-200 bg-canvas px-3.5 py-2 lg:flex lg:w-[232px] lg:flex-col lg:gap-4 lg:border-r lg:border-b-0 lg:px-3 lg:py-4">
+        {/* 品牌行 */}
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent-solid" aria-hidden="true" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-accent-solid" aria-hidden="true" />
             <h1 className="shrink-0 whitespace-nowrap text-[14px] font-semibold tracking-tight text-ink-950">{t("资源雷达")}</h1>
           </div>
           <span className="hidden font-mono text-[11px] tabular-nums text-ink-400 lg:inline">
             {stats.data?.totals.aiKept ?? "—"} {t("精选")}
           </span>
-          <div className="mobile-toolbar flex items-center gap-1 lg:hidden">
-            <button type="button" onClick={() => setWelcomeOpen(true)} className={ICON_BTN} title={t("站点说明与使用提示")}>
-              <BookOpen size={14} />
-            </button>
-            <span className="flex items-center gap-1" data-tour="appearance">
+          <div className="mobile-toolbar flex items-center gap-0.5 lg:hidden">
+            <span className="flex items-center gap-0.5" data-tour="appearance">
               {themeNode}
               {langNode}
             </span>
             <details className="feed-more">
               <summary aria-label={t("更多工具")} title={t("更多工具")} data-tour="rss"><MoreHorizontal size={16} aria-hidden="true" /></summary>
               <div className="feed-more-menu">
+                <button type="button" onClick={() => setWelcomeOpen(true)}><BookOpen size={14} /> {t("站点说明与使用提示")}</button>
                 <button type="button" onClick={() => setRssOpen(true)}><Globe2 size={14} /> {t("RSS 订阅")}</button>
                 <a href={REPO_URL} target="_blank" rel="noreferrer"><Github size={14} /> GitHub</a>
                 {tab === "feed" && exportUrl && <a href={exportUrl}><Download size={14} /> {t("导出 Markdown")}</a>}
               </div>
             </details>
-            <button type="button" onClick={refreshAll} className={ICON_BTN} title={t("刷新数据")}>
+            <button type="button" onClick={refreshAll} className={ICON_BTN} title={t("刷新数据")} aria-label={t("刷新数据")}>
               <RefreshCw size={14} className={items.loading ? "animate-spin" : ""} />
             </button>
           </div>
         </div>
 
-        {/* 桌面侧栏第二行：说明/RSS + 账号；移动端这两个入口已分别并入品牌行与导航行 */}
-        <div className="mt-2 hidden items-center gap-1 px-1 lg:mt-0 lg:flex">
-          {helpRssNode}
-          {githubNode}
-          <span className="flex items-center gap-1" data-tour="appearance">
+        {/* 桌面侧栏第二行：说明/RSS/仓库 + 外观/语言 */}
+        <div className="mt-2 hidden items-center justify-between gap-1 px-1 lg:mt-0 lg:flex">
+          <div className="flex items-center gap-0.5">
+            {helpRssNode}
+            {githubNode}
+          </div>
+          <span className="flex items-center gap-0.5" data-tour="appearance">
             {themeNode}
             {langNode}
           </span>
-          <div className="ml-auto min-w-0" data-tour="account">{accountNode}</div>
         </div>
 
+        {/* 桌面侧栏账号行：独立成行，避免与图标栏挤压裁剪用户名或登录按钮 */}
+        {accountNode && (
+          <div className="hidden items-center justify-between px-1 lg:flex" data-tour="account">
+            {accountNode}
+          </div>
+        )}
+
         {isPublicSite && (guest.hidden.length > 0 || guest.starred.length > 0 || guest.read.length > 0 || guest.blocked.length > 0) && (
-          <div className="mt-2 rounded-md border border-ink-200 bg-surface-hover px-2.5 py-1.5 text-[11px] leading-relaxed text-ink-600">
+          <div className="mt-2 rounded-md border border-ink-200 bg-surface px-2.5 py-1.5 text-[11px] leading-relaxed text-ink-600">
             {t("本机偏好：收藏 {starred} · 已读 {read} · 已关闭 {hidden}", { starred: guest.starred.length, read: guest.read.length, hidden: closedTotal })}
             {bootData?.loginEnabled && (
               <button
@@ -182,6 +197,7 @@ export function AppShell({ controller }: { controller: FeedController }) {
             )}
           </div>
         )}
+
         {/* 搜索框（/ 快捷键聚焦） */}
         <div className="mt-2.5 flex items-center gap-1.5 lg:mt-0" data-tour="search">
           <div className="relative min-w-0 flex-1">
@@ -203,7 +219,7 @@ export function AppShell({ controller }: { controller: FeedController }) {
               }
             }}
             placeholder={t("搜索资源、兑换码…")}
-            className="h-8 w-full rounded-md border border-ink-200 bg-surface pr-8 pl-8 text-[12px] text-ink-950 transition-colors outline-none placeholder:text-ink-400 focus:border-accent"
+            className="h-11 w-full rounded-md border border-ink-200 bg-surface pr-9 pl-8 text-[12px] text-ink-950 transition-colors outline-none placeholder:text-ink-400 focus:border-accent sm:h-8 sm:pr-8"
           />
           {search ? (
             <button
@@ -212,8 +228,9 @@ export function AppShell({ controller }: { controller: FeedController }) {
                 setSearch("");
                 setDebounced("");
               }}
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+              className="search-clear-btn absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-700"
               title={t("清空搜索")}
+              aria-label={t("清空搜索")}
             >
               <X size={12} />
             </button>
@@ -226,7 +243,6 @@ export function AppShell({ controller }: { controller: FeedController }) {
           <button
             type="button"
             onClick={() => {
-              // 不再开抽屉：外部检索有自己的页面，这里只把当前关键词带过去
               const word = debounced.trim();
               history.replaceState(null, "", searchUrl(location.pathname, location.search, word, []));
               setSearchSeed({ q: word, sources: [] });
@@ -235,41 +251,110 @@ export function AppShell({ controller }: { controller: FeedController }) {
             disabled={!debounced.trim()}
             title={t("外部资源检索（第三方来源，未经验证）")}
             aria-label={t("外部资源检索")}
-            className="shrink-0 rounded-md border border-ink-200 bg-surface p-1.5 text-ink-400 transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-ink-200 bg-surface text-ink-400 transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
           >
             <Globe size={14} />
           </button>
         </div>
 
-        {/* 导航：手机横向可滚 + 右侧账号，桌面纵列无边框 */}
+        {/* 3 个一级导航入口 */}
         <MobileNav controller={controller} accountNode={accountNode} />
-        {tab !== "feed" && <nav className="mt-3 hidden border-t border-ink-200 pt-3 lg:block" aria-label={t("个人快捷入口")}>
-          <div className="rail-section-label px-2.5 pb-1">{t("我的")}</div>
-          {SECONDARY_VIEWS.filter((view) => view.key === "starred" || view.key === "hidden").map((view) => <button key={view.key} type="button"
-            className="flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-ink-600 hover:bg-canvas-subtle"
-            onClick={() => handleTab("feed", { ...DEFAULT_FEED_STATE, preset: view.key })}><view.icon size={14} />{view.label}</button>)}
-        </nav>}
-        {/* 场景预设 & 数据源：桌面侧栏常驻，移动端折进主区「筛选」面板 */}
-        {tab === "feed" && (
-          <div className="mt-3 hidden lg:mt-0 lg:block">
-            <div className="space-y-4"><FeedSourcePanel controller={controller} /></div>
+
+        {/* 已选数据源与快捷视图常驻指示 + 一键打开筛选抽屉 */}
+        <div className="hidden border-t border-ink-200 pt-3 lg:block">
+          <div className="mb-1.5 flex items-center justify-between px-2">
+            <span className="rail-section-label">{t("筛选与视图")}</span>
+            {source && (
+              <button
+                type="button"
+                onClick={() => setSource("")}
+                className="text-[11px] text-accent hover:underline"
+                title={t("清除数据源筛选")}
+              >
+                {t("清除")}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (tab !== "feed") handleTab("feed");
+              setSourceDrawerOpen(true);
+            }}
+            className={
+              "flex min-h-9 w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[12px] transition-colors " +
+              (source || activeSecondaryView
+                ? "border-brand-border bg-brand-subtle font-medium text-accent"
+                : "border-ink-200 bg-surface text-ink-700 hover:bg-surface-hover")
+            }
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{sourceIndicator}</span>
+            </span>
+          </button>
+        </div>
+
+        {/* 侧栏底部：selfhost 直达「设置」，public 登录用户进「个人中心」，public 访客保持留白 */}
+        {(!isPublicSite || me) && (
+          <div className="mt-auto hidden border-t border-ink-200 pt-3 lg:block">
+            {!isPublicSite ? (
+              <button
+                type="button"
+                data-tab="admin"
+                data-tour="settings"
+                aria-current={tab === "admin" || ADMIN_TABS.has(tab) ? "page" : undefined}
+                onClick={() => handleTab("admin")}
+                className={
+                  "flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors " +
+                  (tab === "admin" || ADMIN_TABS.has(tab)
+                    ? "bg-canvas-subtle font-semibold text-ink-950"
+                    : "text-ink-600 hover:bg-canvas-subtle/70 hover:text-ink-950")
+                }
+              >
+                <Settings size={14} className={tab === "admin" || ADMIN_TABS.has(tab) ? "text-accent" : "text-ink-400"} />
+                <span>{t("设置")}</span>
+              </button>
+            ) : me ? (
+              <button
+                type="button"
+                data-tab="me"
+                aria-current={tab === "me" ? "page" : undefined}
+                onClick={() => handleTab("me")}
+                className={
+                  "flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors " +
+                  (tab === "me"
+                    ? "bg-canvas-subtle font-semibold text-ink-950"
+                    : "text-ink-600 hover:bg-canvas-subtle/70 hover:text-ink-950")
+                }
+              >
+                <User size={14} className={tab === "me" ? "text-accent" : "text-ink-400"} />
+                <span className="truncate">{t("个人中心")}</span>
+              </button>
+            ) : null}
           </div>
         )}
       </aside>
   );
 }
 
-/** 快捷视图 + 数据源树：桌面侧栏常驻，移动端折进「筛选」面板里。 */
-export function FeedSourcePanel({ controller }: { controller: FeedController }) {
+/** 快捷视图 + 数据源树：统一收进筛选抽屉中按需展开。 */
+export function FeedSourcePanel({ controller, onPicked }: { controller: FeedController; onPicked?: () => void }) {
   const { adminReady, source, setSource, preset, collapsedGroups, setCollapsedGroups, showAllSources, setShowAllSources, switchPreset, grouped } = controller;
   return (
     <SourcePanel
       views={SECONDARY_VIEWS.filter((view) => view.key !== "review" || adminReady)}
       preset={preset}
-      onPickPreset={switchPreset}
+      onPickPreset={(key) => {
+        switchPreset(key);
+        onPicked?.();
+      }}
       grouped={grouped}
       source={source}
-      onPickSource={setSource}
+      onPickSource={(id) => {
+        setSource(id);
+        onPicked?.();
+      }}
       showAllSources={showAllSources}
       onToggleShowAll={() => setShowAllSources((v) => !v)}
       collapsedGroups={collapsedGroups}
