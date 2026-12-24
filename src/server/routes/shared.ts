@@ -1407,6 +1407,10 @@ export function buildItemsQuery(
       // status=all：不做个人过滤
     }
     // 未登录访客：隐藏/收藏状态在浏览器 localStorage 里，服务端不参与过滤
+  } else if (status === "active") {
+    // 字面量与部分索引 idx_items_active_time / feedOuterWhere 的 includes("status = 'active'") 对齐；
+    // 写成 "status = ?" 会让 selfhost 未登录访客匹配不到部分索引（v48 存量问题）。
+    where.push("status = 'active'");
   } else if (status !== "all") {
     where.push("status = ?");
     params.push(status);
