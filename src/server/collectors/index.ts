@@ -1173,8 +1173,9 @@ const scoreCtx = {
                 category: nextClassification.category,
                 publishedAt: e.publishedAt ?? null,
               });
-        run(
-          `UPDATE items SET url = ?, url_key = ?, title = ?, title_key = ?, summary = ?, author = ?, category = ?,
+        try {
+          run(
+            `UPDATE items SET url = ?, url_key = ?, title = ?, title_key = ?, summary = ?, author = ?, category = ?,
              tags = ?, base_score = ?, score = ?, expires_at = ?, published_at = ?, raw = ?, last_seen_at = ?,
              price = ?, is_free = ?,
              ai = COALESCE(?, ai),
@@ -1186,32 +1187,42 @@ const scoreCtx = {
              content = COALESCE(?, content),
              status = CASE WHEN status = 'ignored' THEN 'ignored' ELSE ? END
            WHERE id = ?`,
-          e.url,
-          e.urlKey,
-          e.title,
-          nextTitleKey,
-          e.summary ?? "",
-          e.author ?? null,
-          nextClassification.category,
-          JSON.stringify(e.tags),
-          e.baseScore,
-          nextScore,
-          e.expiresAt,
-          e.publishedAt ?? null,
-          JSON.stringify(e.raw ?? {}),
-          now,
-          e.price,
-          e.isFree ? 1 : 0,
-          nextAiJson,
-          nextObtain,
-          verdict ? (verdict.keep ? 1 : 0) : null,
-          nextKind,
-          effectiveQuality,
-          e.imageUrl,
-          e.content ?? null,
-          status,
-          existing.id,
-        );
+            e.url,
+            e.urlKey,
+            e.title,
+            nextTitleKey,
+            e.summary ?? "",
+            e.author ?? null,
+            nextClassification.category,
+            JSON.stringify(e.tags),
+            e.baseScore,
+            nextScore,
+            e.expiresAt,
+            e.publishedAt ?? null,
+            JSON.stringify(e.raw ?? {}),
+            now,
+            e.price,
+            e.isFree ? 1 : 0,
+            nextAiJson,
+            nextObtain,
+            verdict ? (verdict.keep ? 1 : 0) : null,
+            nextKind,
+            effectiveQuality,
+            e.imageUrl,
+            e.content ?? null,
+            status,
+            existing.id,
+          );
+        } catch (err) {
+          // 已入库条目的 url 变更可能撞到另一行的 url_key；与 INSERT 侧一致按 unique 丢掉，
+          // 不让单条冲突击穿整个 run（否则 runSource 会把整源标 failed）。
+          if (/UNIQUE/i.test(String(err))) {
+            skipped += 1;
+            drops.unique += 1;
+            continue;
+          }
+          throw err;
+        }
         // 更新路径也要重算屏蔽命中：标题/摘要可能变了，status 也可能在 active/expired 之间翻转
         touchedRows.push({ id: existing.id, source_id: sourceId, title: e.title, summary: e.summary ?? null });
         skipped += 1;

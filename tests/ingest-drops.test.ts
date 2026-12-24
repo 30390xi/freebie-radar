@@ -159,6 +159,51 @@ test("drops.unique：同一条链接被第二个 externalId 再用时算 unique�
   assert.equal(res.drops.existing, 0);
 });
 
+test("UPDATE existing 撞 url_key 唯一索引：记 drops.unique、整 run 仍 ok，不覆盖被撞行", async () => {
+  const seed = ingestItems("v2ex-free", [
+    item({ externalId: "issue131-existing", url: "https://www.v2ex.com/t/131001", title: "issue131 原有条目" }),
+    item({ externalId: "issue131-target", url: "https://www.v2ex.com/t/131002", title: "issue131 被撞目标" }),
+  ]);
+  assert.equal(seed.inserted, 2);
+  const targetBefore = all<{ id: number; url: string; url_key: string; title: string; summary: string | null }>(
+    "SELECT id, url, url_key, title, summary FROM items WHERE source_id = 'v2ex-free' AND external_id = 'issue131-target'",
+  )[0]!;
+
+  // externalId 不变 -> 走 existing/UPDATE 分支；url 改成目标行的地址 -> url_key 撞 idx_items_url_key
+  const body = JSON.stringify([{
+    id: "issue131-existing",
+    url: targetBefore.url,
+    title: "issue131 链接变更撞索引",
+    created: Math.floor(Date.now() / 1000),
+  }]);
+  const summary = await runSource("v2ex-free", {
+    http: fixtureHttp({ "node_name=free": body }),
+    maxItems: 100,
+    log: () => {},
+  });
+
+  assert.equal(summary.status, "ok");
+  assert.equal(summary.error, null);
+  assert.equal(summary.fetched, 1);
+  assert.equal(summary.inserted, 0);
+  assert.equal(summary.skipped, 1);
+  assert.deepEqual(summary.drops, { invalid: 0, existing: 0, stale: 0, unique: 1 });
+  const last = lastRun("v2ex-free");
+  assert.equal(last.status, "ok");
+  assert.deepEqual(JSON.parse(last.drops ?? "null"), { invalid: 0, existing: 0, stale: 0, unique: 1 });
+
+  const targetAfter = all<{ id: number; url: string; url_key: string; title: string; summary: string | null }>(
+    "SELECT id, url, url_key, title, summary FROM items WHERE id = ?",
+    targetBefore.id,
+  )[0]!;
+  assert.deepEqual(targetAfter, targetBefore);
+  const existingAfter = all<{ url: string; title: string }>(
+    "SELECT url, title FROM items WHERE source_id = 'v2ex-free' AND external_id = 'issue131-existing'",
+  )[0]!;
+  assert.equal(existingAfter.url, "https://www.v2ex.com/t/131001");
+  assert.equal(existingAfter.title, "issue131 原有条目");
+});
+
 test("drops.invalid：清洗后空标题/空 URL 在 enrich 就被挡下", async () => {
   const res = ingestItems("v2ex-free", [item({ externalId: "bad-1", url: "https://www.v2ex.com/t/777777", title: "   " })]);
   assert.equal(res.inserted, 0);
