@@ -9,6 +9,10 @@ import '../widgets/press_scale.dart';
 import '../widgets/error_view.dart';
 import 'login_page.dart';
 import 'push_settings_page.dart';
+import 'block_rules_page.dart';
+import 'bot_tokens_page.dart';
+import 'change_password_page.dart';
+import 'subscriptions_page.dart';
 
 /// 从「我的」回列表时要顺带切过去的固定视图。
 ///
@@ -22,7 +26,13 @@ enum ProfileAction { starred, hidden }
 /// 改成真正的页面后，每一项都能带一句说明，也不用把「关于」和「退出登录」
 /// 混在同一个下拉菜单里。
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+  const ProfilePage({super.key, this.embedded = false, this.onOpenPreset});
+
+  /// 嵌在 4 Tab 底栏壳内时，登录/退出/跳转固定视图不执行 pop。
+  final bool embedded;
+
+  /// 在嵌入模式下把「我的收藏/已关闭」等固定视图切回雷达 Tab。
+  final ValueChanged<String>? onOpenPreset;
 
   /// 构建时由 `--dart-define=APP_VERSION` 注入（见 app-release.yml）；没注入时退回 1.0.0。
   static const version = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
@@ -43,7 +53,7 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!mounted) return;
     // 登录成功就回列表：登录态由 AppState 广播，列表自己会重取；
     // 停在这一页只会让用户以为「怎么还在原处」。
-    if (ok == true) Navigator.of(context).pop();
+    if (ok == true && !widget.embedded) Navigator.of(context).pop();
   }
 
   Future<void> _logout() async {
@@ -60,7 +70,7 @@ class _ProfilePageState extends State<ProfilePage> {
     }
     if (!mounted) return;
     if (failure != null) showMessageOn(messenger, failure);
-    navigator.pop();
+    if (!widget.embedded) navigator.pop();
   }
 
   Future<void> _openHomepage() async {
@@ -174,8 +184,73 @@ class _ProfilePageState extends State<ProfilePage> {
               colors,
               '阅读',
               [
-                _row(colors, icon: Icons.star_border, title: '我的收藏', onTap: () => Navigator.of(context).pop(ProfileAction.starred)),
-                _row(colors, icon: Icons.visibility_off_outlined, title: '已关闭', onTap: () => Navigator.of(context).pop(ProfileAction.hidden)),
+                _row(
+                  colors,
+                  icon: Icons.star_border,
+                  title: '我的收藏',
+                  onTap: () {
+                    if (widget.embedded && widget.onOpenPreset != null) {
+                      widget.onOpenPreset!('starred');
+                    } else {
+                      Navigator.of(context).pop(ProfileAction.starred);
+                    }
+                  },
+                ),
+                _row(
+                  colors,
+                  icon: Icons.visibility_off_outlined,
+                  title: '已关闭',
+                  onTap: () {
+                    if (widget.embedded && widget.onOpenPreset != null) {
+                      widget.onOpenPreset!('hidden');
+                    } else {
+                      Navigator.of(context).pop(ProfileAction.hidden);
+                    }
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.xl),
+            _group(
+              colors,
+              '个性化与接入',
+              [
+                _row(
+                  colors,
+                  icon: Icons.bookmark_border,
+                  title: '关注词',
+                  subtitle: '管理优先提醒的关键词',
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const SubscriptionsPage()),
+                  ),
+                ),
+                _row(
+                  colors,
+                  icon: Icons.block_outlined,
+                  title: '屏蔽词',
+                  subtitle: '过滤不想看到的关键词',
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const BlockRulesPage()),
+                  ),
+                ),
+                _row(
+                  colors,
+                  icon: Icons.smart_toy_outlined,
+                  title: 'Bot Token / Muse',
+                  subtitle: '生成凭证与一键复制接入提示词',
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const BotTokensPage()),
+                  ),
+                ),
+                _row(
+                  colors,
+                  icon: Icons.password_outlined,
+                  title: '修改密码',
+                  subtitle: '设置或更新登录密码',
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const ChangePasswordPage()),
+                  ),
+                ),
               ],
             ),
           ],
@@ -184,6 +259,12 @@ class _ProfilePageState extends State<ProfilePage> {
             colors,
             '提醒',
             [_reminderRow(colors, state)],
+          ),
+          const SizedBox(height: AppSpace.xl),
+          _group(
+            colors,
+            '外观',
+            [_themeRow(colors, state)],
           ),
           const SizedBox(height: AppSpace.xl),
           _group(
@@ -318,26 +399,108 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// 提醒开关读的是 `pushAlertsEnabled`，而这个偏好位在「通知权限被拒 / 前台服务起不来」
-  /// 时由 AppState 自己回写成 false（见 `_syncPushAlerts`）——也就是说现有字段只能区分
-  /// 「开着」和「没开」两种。第三种状态（开了但被系统拒）在 AppState 里没有独立字段可读，
-  /// 真要显示它得让 AppState 暴露 `PushNotificationHost` 的状态，本次不动业务逻辑，
-  /// 所以这里只把「为什么会自己关掉」写在说明里。
+  /// 区分「用户主动关闭」与「系统通知权限未授予」，后者直接提供去系统设置入口。
   Widget _reminderRow(AppColors colors, AppState state) {
+    final alertState = state.pushAlertState;
     final on = state.pushAlertsEnabled;
-    return _row(
-      colors,
-      icon: Icons.notifications_none,
-      title: '新条目提醒',
-      subtitle: !state.isLoggedIn
+    final subtitle = switch (alertState) {
+      PushAlertState.permissionDenied => '系统通知权限未授予，无法弹出通知',
+      PushAlertState.waitingLogin => '开关已开启，登录后建立提醒连接',
+      PushAlertState.active => '已开启：保持后台连接，有新条目时发系统通知',
+      PushAlertState.disabledByUser => !state.isLoggedIn
           ? '选择本机接收哪些推送内容（需登录）'
-          : on
-              ? '已开启：保持一条后台连接，有新条目时发系统通知'
-              : '未开启。系统通知被拒绝时开关会自动回到关闭，请到系统设置里允许通知',
-      onTap: _openPushSettings,
-      trailing: Switch(
-        value: on,
-        onChanged: (value) => state.setPushAlertsEnabled(value),
+          : '已关闭，开启后有新条目时发系统通知',
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _row(
+          colors,
+          icon: alertState == PushAlertState.permissionDenied
+              ? Icons.notifications_off_outlined
+              : Icons.notifications_none,
+          title: '新条目提醒',
+          subtitle: subtitle,
+          onTap: _openPushSettings,
+          trailing: Switch(
+            value: on,
+            onChanged: (value) => state.setPushAlertsEnabled(value),
+          ),
+        ),
+        if (alertState == PushAlertState.permissionDenied)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.md),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
+              decoration: BoxDecoration(
+                color: colors.alertSoft,
+                borderRadius: AppRadius.mdAll,
+                border: Border.all(color: colors.alert.withValues(alpha: 0.25)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '系统已禁止通知权限，请在系统设置中允许通知。',
+                      style: AppType.meta.copyWith(color: colors.alert),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => state.openNotificationSettings(),
+                    child: const Text('去系统设置开启通知'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _themeRow(AppColors colors, AppState state) {
+    final current = state.themeMode;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 20, color: colors.ink600),
+              const SizedBox(width: AppSpace.md),
+              Text('外观主题', style: AppType.rowLabel.copyWith(color: colors.ink950)),
+            ],
+          ),
+          const SizedBox(height: AppSpace.md),
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              for (final entry in const [
+                (mode: ThemeMode.system, label: '跟随系统'),
+                (mode: ThemeMode.light, label: '浅色'),
+                (mode: ThemeMode.dark, label: '深色'),
+              ])
+                ChoiceChip(
+                  label: Text(entry.label),
+                  selected: current == entry.mode,
+                  onSelected: (_) {
+                    hapticSelection();
+                    state.setThemeMode(entry.mode);
+                  },
+                  showCheckmark: false,
+                  backgroundColor: colors.surfaceSubtle,
+                  selectedColor: colors.accentSoft,
+                  side: BorderSide(color: current == entry.mode ? colors.accent : colors.line),
+                  labelStyle: AppType.meta.copyWith(
+                    fontFamily: 'Roboto',
+                    color: current == entry.mode ? colors.accent : colors.ink600,
+                    fontWeight: current == entry.mode ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

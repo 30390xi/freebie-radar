@@ -6,7 +6,7 @@ import 'api.dart';
 import 'app_config.dart';
 import 'app_state.dart';
 import 'auth_links.dart';
-import 'pages/feed_page.dart';
+import 'pages/app_shell.dart';
 import 'pages/item_detail_page.dart';
 import 'pages/login_page.dart';
 import 'storage.dart';
@@ -135,23 +135,29 @@ class _RadarAppState extends State<RadarApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final state = _state;
-    final app = MaterialApp(
-      navigatorKey: _navigatorKey,
-      title: '资源雷达',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      // 目前只有中文界面，固定 zh_CN，免得 Material 自带文案落回英文。
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: const [Locale('zh', 'CN')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: state == null ? const _Splash(message: '正在启动…') : const RootScreen(),
-    );
-    if (state == null) return app;
+    Widget buildApp(ThemeMode mode) => MaterialApp(
+          navigatorKey: _navigatorKey,
+          title: '资源雷达',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(Brightness.light),
+          darkTheme: buildTheme(Brightness.dark),
+          themeMode: mode,
+          // 目前只有中文界面，固定 zh_CN，免得 Material 自带文案落回英文。
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: state == null ? const _Splash(message: '正在启动…') : const RootScreen(),
+        );
+    if (state == null) return buildApp(ThemeMode.system);
     // AppScope 必须在 MaterialApp **之上**：push 出来的路由（详情、登录）是 Navigator 的子节点，
     // 不是 home 的后代；挂在 home 里面的话，新路由就读不到 AppState。
-    return AppScope(state: state, child: app);
+    return AppScope(
+      state: state,
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (_, _) => buildApp(state.themeMode),
+      ),
+    );
   }
 }
 
@@ -193,7 +199,7 @@ class RootScreen extends StatelessWidget {
       );
     }
     // baseUrl 变了就换一个 FeedController：旧站点的频道与条目一概不留。
-    return FeedPage(key: ValueKey(state.baseUrl));
+    return AppShell(key: ValueKey('shell-${state.baseUrl}'));
   }
 
   Future<void> _editBaseUrl(BuildContext context, AppState state) async {

@@ -167,4 +167,62 @@ class _LoginRequiredApi implements RadarApi {
 
   @override
   Future<PushPreview> previewMyPush({int limit = 12}) => inner.previewMyPush(limit: limit);
+
+  @override
+  Future<HotReport> hot({int hours = 24, String scope = 'all'}) => inner.hot(hours: hours, scope: scope);
+
+  @override
+  Future<List<DigestSummary>> digests() => inner.digests();
+
+  @override
+  Future<DigestDetail> digest(String date) => inner.digest(date);
+
+  @override
+  Future<List<ExternalProviderInfo>> externalProviders() => inner.externalProviders();
+
+  @override
+  Future<ExternalSearchResponse> externalSearch(
+    String query, {
+    List<String> providerIds = const [],
+    bool refresh = false,
+    void Function(ExternalProviderResult result)? onProvider,
+  }) =>
+      inner.externalSearch(query, providerIds: providerIds, refresh: refresh, onProvider: onProvider);
+
+  @override
+  Future<List<UserSubscription>> getSubscriptions() => inner.getSubscriptions();
+
+  @override
+  Future<List<UserSubscription>> addSubscription(String keyword) => inner.addSubscription(keyword);
+
+  @override
+  Future<List<UserSubscription>> deleteSubscription(int id) => inner.deleteSubscription(id);
+
+  @override
+  Future<BlockRulesOverview> getBlockRules() => inner.getBlockRules();
+
+  @override
+  Future<void> addBlockRule(String pattern, {String scope = 'all'}) => inner.addBlockRule(pattern, scope: scope);
+
+  @override
+  Future<void> toggleBlockRule(int id, bool enabled) => inner.toggleBlockRule(id, enabled);
+
+  @override
+  Future<void> deleteBlockRule(int id) => inner.deleteBlockRule(id);
+
+  @override
+  Future<int> setPassword({String? currentPassword, required String newPassword}) =>
+      inner.setPassword(currentPassword: currentPassword, newPassword: newPassword);
+
+  @override
+  Future<List<BotTokenView>> listBotTokens() => inner.listBotTokens();
+
+  @override
+  Future<CreatedBotToken> createBotToken(String name) => inner.createBotToken(name);
+
+  @override
+  Future<CreatedBotToken> rotateBotToken(int id) => inner.rotateBotToken(id);
+
+  @override
+  Future<void> revokeBotToken(int id) => inner.revokeBotToken(id);
 }

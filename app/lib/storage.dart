@@ -113,6 +113,7 @@ class LocalPrefs {
   static const _lastPresetKey = 'last_preset';
   static const _pushAlertsKey = 'push_alerts_enabled';
   static const _pushLastSeenKey = 'push_last_seen_item_id';
+  static const _themeModeKey = 'theme_mode';
 
   /// 游客已读按站点分开：换接口地址后，A 站的条目 id 在 B 站毫无意义。
   static String guestReadKey(String siteKey) => 'guest_read_ids|$siteKey';
@@ -131,6 +132,11 @@ class LocalPrefs {
   Future<bool> readPushAlertsEnabled() async => (await _store.get(_pushAlertsKey)) == '1';
 
   Future<void> writePushAlertsEnabled(bool enabled) => _store.write(_pushAlertsKey, enabled ? '1' : null);
+
+  /// 外观主题模式（浅色 / 深色 / 跟随系统）：设备级偏好，不跟站点走。
+  Future<String?> readThemeModeName() => _store.get(_themeModeKey);
+
+  Future<void> writeThemeModeName(String? name) => _store.write(_themeModeKey, name);
 
   /// 上一次通过推送通知过的最大条目 id：App 启动时用它判断「有没有漏掉」。
   Future<int> readLastSeenPushItemId() async => int.tryParse(await _store.get(_pushLastSeenKey) ?? '') ?? 0;

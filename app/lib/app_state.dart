@@ -11,6 +11,9 @@ import 'push_notifications.dart';
 import 'push_socket.dart';
 import 'storage.dart';
 
+
+/// 「新条目提醒」的真实有效状态：区分「用户主动关闭」与「系统通知权限未授予」。
+enum PushAlertState { disabledByUser, permissionDenied, waitingLogin, active }
 /// 通知快捷动作成功后的状态变更事件：只用来刷新前台 UI（收藏 → applyItemState，
 /// 关闭 → removeItem），不携带导航语义，与 [AppState.pushOpenItems] 分开。
 class PushItemStateChanged {
@@ -119,6 +122,9 @@ class AppState extends ChangeNotifier {
   String? _sourcesError;
   bool _loading = true;
   bool _pushAlertsEnabled = false;
+  PushPermissionStatus _pushPermission = PushPermissionStatus.unknown;
+  bool _pushBlockedByPermission = false;
+  ThemeMode _themeMode = ThemeMode.system;
   bool _pushCatchUpRan = false;
   int _lastSeenPushItemId = 0;
   PushSocketClient? _pushSocket;
@@ -163,6 +169,56 @@ class AppState extends ChangeNotifier {
 
   /// 「新条目提醒」开关（设备级）。开着且已登录时才会维持长连接与前台服务。
   bool get pushAlertsEnabled => _pushAlertsEnabled;
+  /// 实时读取的系统通知权限状态。
+  PushPermissionStatus get pushPermission => _pushPermission;
+
+  /// 用户尝试开启提醒但被系统通知权限拒绝 / 权限在系统设置里被撤回。
+  bool get pushBlockedByPermission => _pushBlockedByPermission;
+
+  /// 综合「用户偏好 / 系统通知权限 / 登录态」后的真实提醒状态。
+  PushAlertState get pushAlertState {
+    if (_pushBlockedByPermission) return PushAlertState.permissionDenied;
+    if (!_pushAlertsEnabled) return PushAlertState.disabledByUser;
+    if (_pushPermission == PushPermissionStatus.denied) return PushAlertState.permissionDenied;
+    if (!isLoggedIn) return PushAlertState.waitingLogin;
+    return PushAlertState.active;
+  }
+
+  /// 外观主题模式（浅色 / 深色 / 跟随系统），设备级持久化。
+  ThemeMode get themeMode => _themeMode;
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    await prefs.writeThemeModeName(switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => null,
+    });
+    notifyListeners();
+  }
+
+  /// 实时向原生层核对通知权限（如从系统设置返回后调用）。
+  Future<PushPermissionStatus> refreshPushPermission() async {
+    final status = await _pushHost.checkNotificationPermission();
+    var changed = status != _pushPermission;
+    _pushPermission = status;
+    if (status == PushPermissionStatus.granted && _pushBlockedByPermission) {
+      _pushBlockedByPermission = false;
+      changed = true;
+    } else if (status == PushPermissionStatus.denied && _pushAlertsEnabled) {
+      _pushBlockedByPermission = true;
+      _pushAlertsEnabled = false;
+      await prefs.writePushAlertsEnabled(false);
+      await _stopPushAlerts();
+      changed = true;
+    }
+    if (changed) notifyListeners();
+    return status;
+  }
+
+  /// 打开系统「应用通知设置」页。
+  Future<bool> openNotificationSettings() => _pushHost.openNotificationSettings();
 
   /// 点系统通知要打开的条目 id；由根导航订阅（见 main.dart）。
   Stream<int> get pushOpenItems => _pushOpenItems.stream;
@@ -211,6 +267,7 @@ class AppState extends ChangeNotifier {
   Future<void> start() async {
     _loading = true;
     notifyListeners();
+    await _loadThemeMode();
     await _loadGuestRead();
     await _loadBootstrap();
     await _syncTaxonomy(force: false);
@@ -252,6 +309,12 @@ class AppState extends ChangeNotifier {
   Future<void> _initPushAlerts() async {
     _pushAlertsEnabled = await prefs.readPushAlertsEnabled();
     _lastSeenPushItemId = await prefs.readLastSeenPushItemId();
+    _pushPermission = await _pushHost.checkNotificationPermission();
+    if (_pushPermission == PushPermissionStatus.denied && _pushAlertsEnabled) {
+      _pushBlockedByPermission = true;
+      _pushAlertsEnabled = false;
+      await prefs.writePushAlertsEnabled(false);
+    }
     _pushHost.setOnOpenItem(_openPushItem);
     _pushHost.setOnDisabledByUser(() => unawaited(setPushAlertsEnabled(false)));
     _pushHost.setOnNotificationAction(_handleNotificationAction);
@@ -268,6 +331,15 @@ class AppState extends ChangeNotifier {
       _pushAlertsEnabled = false;
       await prefs.writePushAlertsEnabled(false);
     }
+  }
+
+  Future<void> _loadThemeMode() async {
+    final name = await prefs.readThemeModeName();
+    _themeMode = switch (name) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
   }
 
   Future<void> _loadGuestRead() async {
@@ -428,19 +500,23 @@ class AppState extends ChangeNotifier {
 
   /// 打开/关闭「新条目提醒」：持久化偏好，然后按登录态启停前台服务与长连接。
   Future<void> setPushAlertsEnabled(bool enabled) async {
-    if (_pushAlertsEnabled == enabled) return;
+    if (!enabled) _pushBlockedByPermission = false;
+    if (_pushAlertsEnabled == enabled && !(enabled && _pushBlockedByPermission)) {
+      if (enabled) await _syncPushAlerts();
+      return;
+    }
     _pushAlertsEnabled = enabled;
     await prefs.writePushAlertsEnabled(enabled);
     notifyListeners();
     await _syncPushAlerts();
   }
 
-  /// 前台恢复时跳过退避立即重连（网络切换同理：WS 出错后本来就会退避重连）。
+  /// 前台恢复时核对系统通知权限，并跳过退避立即重连（网络切换同理）。
   Future<void> resumePushConnection() async {
+    await refreshPushPermission();
     if (!_pushAlertsEnabled || !isLoggedIn) return;
     await _pushSocket?.reconnectNow();
   }
-
   /// 让「前台服务 + 长连接」跟当前身份对齐：登录且开关打开才跑，其余情况全部停掉。
   Future<void> _syncPushAlerts() async {
     if (!_pushAlertsEnabled || !isLoggedIn) {
@@ -451,12 +527,17 @@ class AppState extends ChangeNotifier {
     // 否则用户会以为「已开启」，实际上一条通知都发不出来。
     final started = await _pushHost.start();
     if (!started) {
+      final permission = await _pushHost.checkNotificationPermission();
+      _pushPermission = permission;
+      _pushBlockedByPermission = permission == PushPermissionStatus.denied;
       _pushAlertsEnabled = false;
       await prefs.writePushAlertsEnabled(false);
       notifyListeners();
       await _stopPushAlerts();
       return;
     }
+    _pushPermission = PushPermissionStatus.granted;
+    _pushBlockedByPermission = false;
     final socket = _pushSocket ??= _pushSocketFactory(
       baseUrl: _baseUrl,
       session: _session,

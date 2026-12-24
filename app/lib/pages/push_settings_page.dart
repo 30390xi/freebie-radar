@@ -421,6 +421,31 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
             '保持一条后台连接；有新条目时发系统通知，点通知直接打开条目。',
             style: AppType.meta.copyWith(color: colors.ink500),
           ),
+          if (state.pushAlertState == PushAlertState.permissionDenied) ...[
+            const SizedBox(height: AppSpace.sm),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
+              decoration: BoxDecoration(
+                color: colors.alertSoft,
+                borderRadius: AppRadius.mdAll,
+                border: Border.all(color: colors.alert.withValues(alpha: 0.25)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '系统通知权限未授予，无法弹出提醒。',
+                      style: AppType.meta.copyWith(color: colors.alert),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(state.openNotificationSettings()),
+                    child: const Text('去系统设置开启通知'),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpace.xs),
           // 通道必须可见：换通道会立刻改变投递去向，不能靠猜
           Row(

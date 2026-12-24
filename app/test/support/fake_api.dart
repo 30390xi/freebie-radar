@@ -297,6 +297,221 @@ class FakeRadarApi implements RadarApi {
       batchIntervalMin: previewBatchIntervalMin,
     );
   }
+
+  // ── Phase 4 新增接口的假数据与记录 ──────────────────────────────────────────
+
+  HotReport hotReport = const HotReport(windowHours: 24, scope: 'all', scanned: 0);
+  String? hotError;
+  final List<({int hours, String scope})> hotCalls = [];
+
+  List<DigestSummary> digestList = const [];
+  final Map<String, DigestDetail> digestDetails = {};
+  String? digestsError;
+
+  List<ExternalProviderInfo> providerList = const [
+    ExternalProviderInfo(id: 'demo-search', label: '示例检索源', builtin: true, enabled: true),
+  ];
+  ExternalSearchResponse externalResult = const ExternalSearchResponse();
+  String? externalError;
+  final List<({String query, List<String> providerIds, bool refresh})> externalCalls = [];
+
+  List<UserSubscription> subscriptionList = [];
+  final List<String> addedSubscriptions = [];
+  final List<int> deletedSubscriptions = [];
+
+  List<UserBlockRule> blockRuleList = [];
+  int totalBlocked = 0;
+  final List<String> addedBlockRules = [];
+  final List<({int id, bool enabled})> toggledBlockRules = [];
+  final List<int> deletedBlockRules = [];
+
+  final List<({String? currentPassword, String newPassword})> passwordCalls = [];
+  String? passwordError;
+
+  List<BotTokenView> botTokenList = [];
+  int _nextBotTokenId = 1;
+  final List<String> createdBotTokenNames = [];
+  final List<int> rotatedBotTokenIds = [];
+  final List<int> revokedBotTokenIds = [];
+
+  @override
+  Future<HotReport> hot({int hours = 24, String scope = 'all'}) async {
+    hotCalls.add((hours: hours, scope: scope));
+    if (hotError != null) throw ApiFailure(hotError!);
+    return hotReport;
+  }
+
+  @override
+  Future<List<DigestSummary>> digests() async {
+    if (digestsError != null) throw ApiFailure(digestsError!);
+    return digestList;
+  }
+
+  @override
+  Future<DigestDetail> digest(String date) async {
+    if (digestsError != null) throw ApiFailure(digestsError!);
+    return digestDetails[date] ?? DigestDetail(date: date, text: '', count: 0);
+  }
+
+  @override
+  Future<List<ExternalProviderInfo>> externalProviders() async {
+    if (externalError != null) throw ApiFailure(externalError!);
+    return providerList;
+  }
+
+  @override
+  Future<ExternalSearchResponse> externalSearch(
+    String query, {
+    List<String> providerIds = const [],
+    bool refresh = false,
+    void Function(ExternalProviderResult result)? onProvider,
+  }) async {
+    externalCalls.add((query: query, providerIds: providerIds, refresh: refresh));
+    if (externalError != null) throw ApiFailure(externalError!);
+    for (final provider in externalResult.providers) {
+      onProvider?.call(provider);
+    }
+    return externalResult;
+  }
+
+  @override
+  Future<List<UserSubscription>> getSubscriptions() async {
+    _requireLoginForPush();
+    return List<UserSubscription>.unmodifiable(subscriptionList);
+  }
+
+  @override
+  Future<List<UserSubscription>> addSubscription(String keyword) async {
+    _requireLoginForPush();
+    addedSubscriptions.add(keyword);
+    final nextId = subscriptionList.isEmpty ? 1 : subscriptionList.last.id + 1;
+    subscriptionList = [
+      ...subscriptionList,
+      UserSubscription(id: nextId, keyword: keyword.trim(), createdAt: DateTime(2026, 12, 24)),
+    ];
+    return List<UserSubscription>.unmodifiable(subscriptionList);
+  }
+
+  @override
+  Future<List<UserSubscription>> deleteSubscription(int id) async {
+    _requireLoginForPush();
+    deletedSubscriptions.add(id);
+    subscriptionList = subscriptionList.where((s) => s.id != id).toList();
+    return List<UserSubscription>.unmodifiable(subscriptionList);
+  }
+
+  @override
+  Future<BlockRulesOverview> getBlockRules() async {
+    _requireLoginForPush();
+    return BlockRulesOverview(rules: List<UserBlockRule>.unmodifiable(blockRuleList), totalBlocked: totalBlocked);
+  }
+
+  @override
+  Future<void> addBlockRule(String pattern, {String scope = 'all'}) async {
+    _requireLoginForPush();
+    addedBlockRules.add(pattern);
+    final nextId = blockRuleList.isEmpty ? 1 : blockRuleList.last.id + 1;
+    blockRuleList = [
+      ...blockRuleList,
+      UserBlockRule(id: nextId, pattern: pattern.trim(), scope: scope, enabled: true, createdAt: DateTime(2026, 12, 24)),
+    ];
+  }
+
+  @override
+  Future<void> toggleBlockRule(int id, bool enabled) async {
+    _requireLoginForPush();
+    toggledBlockRules.add((id: id, enabled: enabled));
+    blockRuleList = blockRuleList
+        .map((r) => r.id == id
+            ? UserBlockRule(
+                id: r.id,
+                pattern: r.pattern,
+                mode: r.mode,
+                scope: r.scope,
+                enabled: enabled,
+                hits: r.hits,
+                createdAt: r.createdAt,
+              )
+            : r)
+        .toList();
+  }
+
+  @override
+  Future<void> deleteBlockRule(int id) async {
+    _requireLoginForPush();
+    deletedBlockRules.add(id);
+    blockRuleList = blockRuleList.where((r) => r.id != id).toList();
+  }
+
+  @override
+  Future<int> setPassword({String? currentPassword, required String newPassword}) async {
+    _requireLoginForPush();
+    passwordCalls.add((currentPassword: currentPassword, newPassword: newPassword));
+    if (passwordError != null) throw ApiFailure(passwordError!);
+    return 1;
+  }
+
+  @override
+  Future<List<BotTokenView>> listBotTokens() async {
+    _requireLoginForPush();
+    return List<BotTokenView>.unmodifiable(botTokenList);
+  }
+
+  @override
+  Future<CreatedBotToken> createBotToken(String name) async {
+    _requireLoginForPush();
+    createdBotTokenNames.add(name);
+    final id = _nextBotTokenId++;
+    final token = 'frbot_fake_${id}_secret';
+    final view = BotTokenView(
+      id: id,
+      name: name.trim().isEmpty ? '我的 Bot' : name.trim(),
+      tokenMask: 'frbot_...ecret',
+      userId: 1,
+      createdAt: DateTime(2026, 12, 24),
+    );
+    botTokenList = [view, ...botTokenList];
+    return CreatedBotToken(token: token, view: view);
+  }
+
+  @override
+  Future<CreatedBotToken> rotateBotToken(int id) async {
+    _requireLoginForPush();
+    rotatedBotTokenIds.add(id);
+    final token = 'frbot_rotated_${id}_secret';
+    final existing = botTokenList.firstWhere(
+      (t) => t.id == id,
+      orElse: () => BotTokenView(id: id, name: 'Bot', tokenMask: 'frbot_...ecret'),
+    );
+    final view = BotTokenView(
+      id: existing.id,
+      name: existing.name,
+      tokenMask: 'frbot_...rot$id',
+      userId: existing.userId,
+      createdAt: existing.createdAt,
+    );
+    botTokenList = botTokenList.map((t) => t.id == id ? view : t).toList();
+    return CreatedBotToken(token: token, view: view);
+  }
+
+  @override
+  Future<void> revokeBotToken(int id) async {
+    _requireLoginForPush();
+    revokedBotTokenIds.add(id);
+    botTokenList = botTokenList
+        .map((t) => t.id == id
+            ? BotTokenView(
+                id: t.id,
+                name: t.name,
+                tokenMask: t.tokenMask,
+                userId: t.userId,
+                createdAt: t.createdAt,
+                revokedAt: DateTime(2026, 12, 24),
+                revoked: true,
+              )
+            : t)
+        .toList();
+  }
 }
 
 /// 与 `/api/taxonomy` 真实回包同构的最小子集。

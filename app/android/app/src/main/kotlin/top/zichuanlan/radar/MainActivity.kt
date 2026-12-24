@@ -1,7 +1,9 @@
 package top.zichuanlan.radar
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -113,6 +115,12 @@ class MainActivity : FlutterActivity() {
                     PushService.disabledByUser = false
                     result.success(disabled)
                 }
+                "checkNotificationPermission" -> {
+                    result.success(if (notificationPermissionGranted()) "granted" else "denied")
+                }
+                "openNotificationSettings" -> {
+                    result.success(openNotificationSettings())
+                }
                 else -> result.notImplemented()
             }
         }
@@ -163,10 +171,40 @@ class MainActivity : FlutterActivity() {
             pendingItems.add(id)
         }
     }
-    private fun notificationPermissionGranted(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+    private fun notificationPermissionGranted(): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+        val systemEnabled = manager?.areNotificationsEnabled() ?: true
+        if (!systemEnabled) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
 
+    private fun openNotificationSettings(): Boolean {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    },
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
     private fun requestNotificationPermission() {
         if (notificationPermissionGranted()) return
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)

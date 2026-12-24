@@ -92,6 +92,62 @@ abstract class RadarApi {
 
   /// 按当前设置试算命中条数；[limit] 由服务端夹紧到 1..12。
   Future<PushPreview> previewMyPush({int limit = 12});
+
+  /// 今日热点报告（`GET /api/hot`）。
+  Future<HotReport> hot({int hours = 24, String scope = 'all'});
+
+  /// 日报/周报归档列表（`GET /api/digests`）。
+  Future<List<DigestSummary>> digests();
+
+  /// 日报/周报详情（`GET /api/digests/:date`）。
+  Future<DigestDetail> digest(String date);
+
+  /// 外部检索源列表（`GET /api/external/providers`）。
+  Future<List<ExternalProviderInfo>> externalProviders();
+
+  /// 外部检索（`GET /api/external/search`，SSE 流式逐源返回）。
+  Future<ExternalSearchResponse> externalSearch(
+    String query, {
+    List<String> providerIds = const [],
+    bool refresh = false,
+    void Function(ExternalProviderResult result)? onProvider,
+  });
+
+  /// 个人关注词列表（`GET /api/me/subscriptions`）。
+  Future<List<UserSubscription>> getSubscriptions();
+
+  /// 新增个人关注词（`POST /api/me/subscriptions`）。
+  Future<List<UserSubscription>> addSubscription(String keyword);
+
+  /// 删除个人关注词（`DELETE /api/me/subscriptions/:id`）。
+  Future<List<UserSubscription>> deleteSubscription(int id);
+
+  /// 个人屏蔽规则列表（`GET /api/me/block-rules`）。
+  Future<BlockRulesOverview> getBlockRules();
+
+  /// 新增个人屏蔽词（`POST /api/me/block-rules`）。
+  Future<void> addBlockRule(String pattern, {String scope = 'all'});
+
+  /// 启停个人屏蔽词（`PATCH /api/me/block-rules/:id`）。
+  Future<void> toggleBlockRule(int id, bool enabled);
+
+  /// 删除个人屏蔽词（`DELETE /api/me/block-rules/:id`）。
+  Future<void> deleteBlockRule(int id);
+
+  /// 设置/修改账号密码（`POST /api/auth/password/set`），返回被踢掉的其他会话数。
+  Future<int> setPassword({String? currentPassword, required String newPassword});
+
+  /// 列出本人 Bot Token（`GET /api/me/bot-tokens`）。
+  Future<List<BotTokenView>> listBotTokens();
+
+  /// 创建本人 Bot Token（`POST /api/me/bot-tokens`）。
+  Future<CreatedBotToken> createBotToken(String name);
+
+  /// 轮换本人 Bot Token（`POST /api/me/bot-tokens/:id/rotate`）。
+  Future<CreatedBotToken> rotateBotToken(int id);
+
+  /// 撤销本人 Bot Token（`POST /api/me/bot-tokens/:id/revoke`）。
+  Future<void> revokeBotToken(int id);
 }
 
 
@@ -221,6 +277,212 @@ class HttpRadarApi implements RadarApi {
     return PushPreview.fromJson(
       await _json('GET', '/api/me/push/preview', query: {'limit': '$limit'}),
     );
+  }
+
+  @override
+  Future<HotReport> hot({int hours = 24, String scope = 'all'}) async {
+    return HotReport.fromJson(
+      await _json('GET', '/api/hot', query: {'hours': '$hours', 'scope': scope}),
+    );
+  }
+
+  @override
+  Future<List<DigestSummary>> digests() async {
+    final decoded = await _json('GET', '/api/digests');
+    final list = decoded['digests'];
+    if (list is! List) return const [];
+    return list.whereType<Map<String, dynamic>>().map(DigestSummary.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<DigestDetail> digest(String date) async {
+    return DigestDetail.fromJson(await _json('GET', '/api/digests/${Uri.encodeComponent(date)}'));
+  }
+
+  @override
+  Future<List<ExternalProviderInfo>> externalProviders() async {
+    final decoded = await _json('GET', '/api/external/providers');
+    final list = decoded['providers'];
+    if (list is! List) return const [];
+    return list.whereType<Map<String, dynamic>>().map(ExternalProviderInfo.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<ExternalSearchResponse> externalSearch(
+    String query, {
+    List<String> providerIds = const [],
+    bool refresh = false,
+    void Function(ExternalProviderResult result)? onProvider,
+  }) async {
+    final base = AppConfig.normalize(_baseUrl);
+    final params = <String, String>{
+      'q': query.trim(),
+      if (providerIds.isNotEmpty) 'providers': providerIds.join(','),
+      if (refresh) 'refresh': '1',
+    };
+    final uri = Uri.parse('$base/api/external/search').replace(queryParameters: params);
+    _lastUri = uri;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    final results = <ExternalProviderResult>[];
+    var totalHits = 0;
+    var existingCount = 0;
+    try {
+      final sessionId = await _loadSessionId();
+      final request = await client.openUrl('GET', uri);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+      if (sessionId != null) {
+        request.headers.set(HttpHeaders.cookieHeader, '$sessionCookieName=$sessionId');
+      }
+      final response = await request.close().timeout(const Duration(seconds: 50));
+      await _captureSession(response);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final text = await response.transform(utf8.decoder).join();
+        throw ApiFailure(
+          _describeFailure(response.statusCode, response.reasonPhrase, uri, text),
+          status: response.statusCode,
+          needLogin: response.statusCode == 401 || _bodySaysNeedLogin(text),
+          code: _errorCode(text),
+          uri: uri,
+        );
+      }
+      var currentEvent = '';
+      final buffer = StringBuffer();
+      void flushFrame() {
+        final data = buffer.toString().trim();
+        buffer.clear();
+        final eventName = currentEvent;
+        currentEvent = '';
+        if (data.isEmpty) return;
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(data);
+        } on FormatException {
+          return;
+        }
+        if (decoded is! Map<String, dynamic>) return;
+        if (eventName == 'error') {
+          final msg = (decoded['error'] as String?)?.trim() ?? '外部检索出错';
+          throw ApiFailure(msg, uri: uri);
+        }
+        final type = decoded['type'];
+        if (type == 'provider' && decoded['value'] is Map<String, dynamic>) {
+          final parsed = ExternalProviderResult.fromJson(decoded['value'] as Map<String, dynamic>);
+          results.add(parsed);
+          onProvider?.call(parsed);
+        } else if (type == 'done') {
+          totalHits = (decoded['hits'] as num?)?.toInt() ?? totalHits;
+          existingCount = (decoded['existing'] as num?)?.toInt() ?? existingCount;
+        }
+      }
+
+      await for (final line in response.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.isEmpty) {
+          flushFrame();
+        } else if (line.startsWith('event:')) {
+          currentEvent = line.substring(6).trim();
+        } else if (line.startsWith('data:')) {
+          if (buffer.isNotEmpty) buffer.writeln();
+          buffer.write(line.substring(5).trimLeft());
+        }
+      }
+      if (buffer.isNotEmpty) flushFrame();
+      final computedHits = results.fold<int>(0, (sum, r) => sum + (r.ok ? r.hits.length : 0));
+      return ExternalSearchResponse(
+        providers: results,
+        totalHits: totalHits > 0 ? totalHits : computedHits,
+        existingCount: existingCount,
+      );
+    } on ApiFailure {
+      rethrow;
+    } on SocketException catch (error) {
+      final reason = error.osError == null ? error.message : '${error.message}（${error.osError!.message}）';
+      throw ApiFailure('连不上 $uri\n$reason', uri: uri);
+    } on TimeoutException {
+      throw ApiFailure('外部检索超时：$uri', uri: uri);
+    } on HandshakeException catch (error) {
+      throw ApiFailure('TLS 握手失败：$uri\n$error', uri: uri);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  List<UserSubscription> _parseSubscriptions(Map<String, dynamic> decoded) {
+    final list = decoded['subscriptions'];
+    if (list is! List) return const [];
+    return list.whereType<Map<String, dynamic>>().map(UserSubscription.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<List<UserSubscription>> getSubscriptions() async {
+    return _parseSubscriptions(await _json('GET', '/api/me/subscriptions'));
+  }
+
+  @override
+  Future<List<UserSubscription>> addSubscription(String keyword) async {
+    return _parseSubscriptions(
+      await _json('POST', '/api/me/subscriptions', body: {'keyword': keyword.trim()}),
+    );
+  }
+
+  @override
+  Future<List<UserSubscription>> deleteSubscription(int id) async {
+    return _parseSubscriptions(await _json('DELETE', '/api/me/subscriptions/$id'));
+  }
+
+  @override
+  Future<BlockRulesOverview> getBlockRules() async {
+    return BlockRulesOverview.fromJson(await _json('GET', '/api/me/block-rules'));
+  }
+
+  @override
+  Future<void> addBlockRule(String pattern, {String scope = 'all'}) async {
+    await _json('POST', '/api/me/block-rules', body: {'pattern': pattern.trim(), 'scope': scope});
+  }
+
+  @override
+  Future<void> toggleBlockRule(int id, bool enabled) async {
+    await _json('PATCH', '/api/me/block-rules/$id', body: {'enabled': enabled});
+  }
+
+  @override
+  Future<void> deleteBlockRule(int id) async {
+    await _json('DELETE', '/api/me/block-rules/$id');
+  }
+
+  @override
+  Future<int> setPassword({String? currentPassword, required String newPassword}) async {
+    final body = <String, Object?>{
+      'newPassword': newPassword,
+      if (currentPassword != null && currentPassword.isNotEmpty) 'currentPassword': currentPassword,
+    };
+    final decoded = await _json('POST', '/api/auth/password/set', body: body);
+    return (decoded['revokedSessions'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
+  Future<List<BotTokenView>> listBotTokens() async {
+    final decoded = await _json('GET', '/api/me/bot-tokens');
+    final list = decoded['tokens'];
+    if (list is! List) return const [];
+    return list.whereType<Map<String, dynamic>>().map(BotTokenView.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<CreatedBotToken> createBotToken(String name) async {
+    return CreatedBotToken.fromJson(
+      await _json('POST', '/api/me/bot-tokens', body: {'name': name.trim()}),
+    );
+  }
+
+  @override
+  Future<CreatedBotToken> rotateBotToken(int id) async {
+    return CreatedBotToken.fromJson(await _json('POST', '/api/me/bot-tokens/$id/rotate'));
+  }
+
+  @override
+  Future<void> revokeBotToken(int id) async {
+    await _json('POST', '/api/me/bot-tokens/$id/revoke');
   }
   Uri? _lastUri;
 

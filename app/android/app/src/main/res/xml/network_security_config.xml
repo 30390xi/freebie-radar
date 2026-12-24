@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  公网默认禁止明文 HTTP，仅放行本机与常见局域网域名后缀（mDNS .local / 家用路由 .lan）。
+
+  重要说明（真实平台限制）：
+  1. Android network_security_config 的 <domain> 仅匹配精确主机名/IP 或 DNS 子域，
+     不支持 IPv4 CIDR 网段（如 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16）或通配符。
+  2. Dart 侧 dart:io 的 HttpClient 直接走底层 socket，不受本 XML 拦截，因此自建内网用户
+     访问 http://192.168.x.x:8788 / http://10.x.x.x / http://172.16-31.x.x 仍可正常连接。
+  3. 公网地址建议统一使用 HTTPS；Dart 侧 BaseUrlDialog 会对公网 HTTP 给出非阻塞提醒。
+  4. debug 构建通过 src/debug/res/xml/network_security_config.xml 放开全量 cleartext。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">::1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="true">lan</domain>
+    </domain-config>
+</network-security-config>

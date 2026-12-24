@@ -128,9 +128,11 @@ class ItemTile extends StatelessWidget {
           child: AnimatedDefaultTextStyle(
             duration: duration,
             curve: AppMotion.ease,
-            style: read
-                ? AppType.rowTitleRead.copyWith(color: colors.ink500)
-                : AppType.rowTitle.copyWith(color: colors.ink950),
+            style: DefaultTextStyle.of(context).style.merge(
+                  read
+                      ? AppType.rowTitleRead.copyWith(color: colors.ink500)
+                      : AppType.rowTitle.copyWith(color: colors.ink950),
+                ),
             child: Text(
               item.title.isEmpty ? '(无标题)' : item.title,
               maxLines: 2,

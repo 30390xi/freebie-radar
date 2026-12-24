@@ -21,6 +21,8 @@ class PendingNotificationAction {
   final int itemId;
   final String action;
 }
+/// Android 系统通知权限状态。
+enum PushPermissionStatus { granted, denied, unknown }
 
 /// 通知与前台服务的宿主。抽成接口是为了：
 ///   1. 单元测试注入假实现（不碰 Android 平台通道）；
@@ -63,6 +65,12 @@ abstract class PushNotificationHost {
 
   /// App 存活期间点了通知上的快捷动作（`star` / `hide`）。
   void setOnNotificationAction(void Function(int id, String action)? handler);
+
+  /// 实时读取 Android 系统通知权限状态（不依赖本地开关布尔值）。
+  Future<PushPermissionStatus> checkNotificationPermission();
+
+  /// 打开系统「应用通知设置」页，便于用户手动授予通知权限。
+  Future<bool> openNotificationSettings();
 }
 
 /// 平台通道：`top.zichuanlan.radar/push`（MainActivity.kt 与 PushService.kt 那一侧）。
@@ -258,6 +266,33 @@ class AndroidPushNotificationHost implements PushNotificationHost {
       handler(item.itemId, item.action);
     }
   }
+
+  @override
+  Future<PushPermissionStatus> checkNotificationPermission() async {
+    if (!_supported) return PushPermissionStatus.unknown;
+    try {
+      final raw = await _channel.invokeMethod<String>('checkNotificationPermission');
+      if (raw == 'granted') return PushPermissionStatus.granted;
+      if (raw == 'denied') return PushPermissionStatus.denied;
+      return PushPermissionStatus.unknown;
+    } on PlatformException {
+      return PushPermissionStatus.unknown;
+    } on MissingPluginException {
+      return PushPermissionStatus.unknown;
+    }
+  }
+
+  @override
+  Future<bool> openNotificationSettings() async {
+    if (!_supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openNotificationSettings') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 }
 
 /// 非 Android / 测试默认实现。
@@ -359,4 +394,19 @@ class NoopPushNotificationHost implements PushNotificationHost {
 
   @override
   void setOnNotificationAction(void Function(int id, String action)? handler) => _onNotificationAction = handler;
+
+  /// 测试用：模拟系统通知权限状态。
+  PushPermissionStatus permissionStatus = PushPermissionStatus.granted;
+
+  /// 测试用：是否调用过打开系统通知设置。
+  int openSettingsCalls = 0;
+
+  @override
+  Future<PushPermissionStatus> checkNotificationPermission() async => permissionStatus;
+
+  @override
+  Future<bool> openNotificationSettings() async {
+    openSettingsCalls += 1;
+    return true;
+  }
 }

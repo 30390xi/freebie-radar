@@ -132,9 +132,9 @@ void main() {
     final api = FakeRadarApi(items: [fakeItem()]);
     await pumpApp(tester, api);
 
-    await tester.tap(find.byIcon(Icons.account_circle_outlined));
+    await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('登录'));
+    await tester.tap(find.widgetWithText(FilledButton, '登录'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).at(0), 'lan');
@@ -143,6 +143,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.loginCalls.single.username, 'lan');
+    // 切回「雷达」Tab 验证登录后固定视图出现并可收藏
+    await tester.tap(find.text('雷达'));
+    await tester.pumpAndSettle();
     expect(find.text('我的收藏'), findsOneWidget);
     expect(find.text('已关闭'), findsOneWidget);
 
@@ -155,9 +158,9 @@ void main() {
     final api = FakeRadarApi(items: [fakeItem()]);
     await pumpApp(tester, api);
 
-    await tester.tap(find.byIcon(Icons.account_circle_outlined));
+    await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('登录'));
+    await tester.tap(find.widgetWithText(FilledButton, '登录'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).at(0), 'lan');

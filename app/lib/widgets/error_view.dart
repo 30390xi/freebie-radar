@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../app_config.dart';
 
 import '../design/tokens.dart';
 
@@ -101,15 +102,18 @@ class _BaseUrlDialogState extends State<BaseUrlDialog> {
 
   @override
   void initState() {
+    _controller.addListener(_onTextChanged);
     super.initState();
     _controller = TextEditingController(text: widget.initialValue);
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
     super.dispose();
   }
+  void _onTextChanged() => setState(() {});
 
   void _submit() => Navigator.of(context).pop(_controller.text);
 
@@ -135,9 +139,16 @@ class _BaseUrlDialogState extends State<BaseUrlDialog> {
           ),
           const SizedBox(height: AppSpace.md),
           Text(
-            '模拟器用 10.0.2.2 访问宿主机的 127.0.0.1；真机填内网 IP。\n换地址会退出当前登录（不同站点的会话不通用）。',
+            '模拟器用 10.0.2.2 访问宿主机的 127.0.0.1；真机填局域网 IP。\n换地址会退出当前登录（不同站点的会话不通用）。',
             style: AppType.body.copyWith(color: colors.ink500),
           ),
+          if (AppConfig.isPublicCleartextUrl(_controller.text)) ...[
+            const SizedBox(height: AppSpace.sm),
+            Text(
+              '提示：当前是公网明文 HTTP 地址，建议改用 HTTPS 以防传输被窃听。局域网/本机地址仍支持 HTTP。',
+              style: AppType.meta.copyWith(color: colors.code),
+            ),
+          ],
         ],
       ),
       actions: [

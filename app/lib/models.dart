@@ -555,3 +555,442 @@ class PushPreview {
   }
 }
 
+/// `/api/hot` 的词频项。
+class HotWord {
+  const HotWord({required this.word, required this.count, this.prev = 0, this.delta = 0});
+
+  final String word;
+  final int count;
+  final int prev;
+  final int delta;
+
+  factory HotWord.fromJson(Map<String, dynamic> json) => HotWord(
+        word: (json['w'] as String?) ?? '',
+        count: (json['n'] as num?)?.toInt() ?? 0,
+        prev: (json['prev'] as num?)?.toInt() ?? 0,
+        delta: (json['delta'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// `/api/hot` 的分类/形态分布项。
+class HotBucket {
+  const HotBucket({required this.key, required this.count, this.prev = 0, this.delta = 0});
+
+  final String key;
+  final int count;
+  final int prev;
+  final int delta;
+
+  factory HotBucket.fromJson(Map<String, dynamic> json) => HotBucket(
+        key: (json['key'] as String?) ?? '',
+        count: (json['n'] as num?)?.toInt() ?? 0,
+        prev: (json['prev'] as num?)?.toInt() ?? 0,
+        delta: (json['delta'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// `/api/hot` 的精选榜单条目。
+class HotTopItem {
+  const HotTopItem({
+    required this.id,
+    required this.title,
+    required this.sourceId,
+    this.url,
+    this.category,
+    this.kind,
+    this.obtain,
+    this.score = 0,
+    this.quality,
+    this.dupCount = 1,
+  });
+
+  final int id;
+  final String title;
+  final String sourceId;
+  final String? url;
+  final String? category;
+  final String? kind;
+  final String? obtain;
+  final int score;
+  final int? quality;
+  final int dupCount;
+
+  factory HotTopItem.fromJson(Map<String, dynamic> json) => HotTopItem(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        title: (json['title'] as String?)?.trim() ?? '',
+        sourceId: (json['source_id'] as String?) ?? '',
+        url: _nullIfEmpty(json['url'] as String?),
+        category: _nullIfEmpty(json['category'] as String?),
+        kind: _nullIfEmpty(json['kind'] as String?),
+        obtain: _nullIfEmpty(json['obtain'] as String?),
+        score: (json['score'] as num?)?.toInt() ?? 0,
+        quality: (json['quality'] as num?)?.toInt(),
+        dupCount: (json['dupCount'] as num?)?.toInt() ?? 1,
+      );
+
+  /// 转成最小 [RadarItem] 以便直接复用详情页跳转。
+  RadarItem toRadarItem() => RadarItem(
+        id: id,
+        title: title,
+        sourceId: sourceId,
+        category: category,
+        kind: kind,
+        obtain: obtain,
+        url: url,
+        score: score,
+        dupCount: dupCount,
+      );
+}
+
+/// `GET /api/hot` 响应。
+class HotReport {
+  const HotReport({
+    required this.windowHours,
+    required this.scope,
+    required this.scanned,
+    this.prevScanned = 0,
+    this.rawScanned = 0,
+    this.words = const [],
+    this.categories = const [],
+    this.kinds = const [],
+    this.top = const [],
+    this.topNews = const [],
+  });
+
+  final int windowHours;
+  final String scope;
+  final int scanned;
+  final int prevScanned;
+  final int rawScanned;
+  final List<HotWord> words;
+  final List<HotBucket> categories;
+  final List<HotBucket> kinds;
+  final List<HotTopItem> top;
+  final List<HotTopItem> topNews;
+
+  factory HotReport.fromJson(Map<String, dynamic> json) {
+    List<T> parseList<T>(Object? raw, T Function(Map<String, dynamic>) builder) {
+      if (raw is! List) return const [];
+      return raw.whereType<Map<String, dynamic>>().map(builder).toList(growable: false);
+    }
+
+    return HotReport(
+      windowHours: (json['windowHours'] as num?)?.toInt() ?? 24,
+      scope: (json['scope'] as String?) ?? 'all',
+      scanned: (json['scanned'] as num?)?.toInt() ?? 0,
+      prevScanned: (json['prevScanned'] as num?)?.toInt() ?? 0,
+      rawScanned: (json['rawScanned'] as num?)?.toInt() ?? 0,
+      words: parseList(json['words'], HotWord.fromJson),
+      categories: parseList(json['categories'], HotBucket.fromJson),
+      kinds: parseList(json['kinds'], HotBucket.fromJson),
+      top: parseList(json['top'], HotTopItem.fromJson),
+      topNews: parseList(json['topNews'], HotTopItem.fromJson),
+    );
+  }
+}
+
+/// `GET /api/digests` 列表项。
+class DigestSummary {
+  const DigestSummary({
+    required this.date,
+    required this.kind,
+    required this.count,
+    this.createdAt,
+    this.pushedAt,
+  });
+
+  final String date;
+  final String kind;
+  final int count;
+  final DateTime? createdAt;
+  final DateTime? pushedAt;
+
+  bool get isWeekly => kind == 'weekly' || date.contains('~');
+
+  factory DigestSummary.fromJson(Map<String, dynamic> json) => DigestSummary(
+        date: (json['date'] as String?) ?? '',
+        kind: (json['kind'] as String?) ?? 'daily',
+        count: (json['count'] as num?)?.toInt() ?? 0,
+        createdAt: parseTime(json['created_at']),
+        pushedAt: parseTime(json['pushed_at']),
+      );
+}
+
+/// `GET /api/digests/:date` 详情。
+class DigestDetail {
+  const DigestDetail({
+    required this.date,
+    required this.text,
+    required this.count,
+    this.items = const [],
+    this.createdAt,
+    this.pushedAt,
+  });
+
+  final String date;
+  final String text;
+  final int count;
+  final List<RadarItem> items;
+  final DateTime? createdAt;
+  final DateTime? pushedAt;
+
+  factory DigestDetail.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return DigestDetail(
+      date: (json['date'] as String?) ?? '',
+      text: (json['text'] as String?) ?? '',
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      items: rawItems is List
+          ? rawItems.whereType<Map<String, dynamic>>().map(RadarItem.fromJson).toList(growable: false)
+          : const [],
+      createdAt: parseTime(json['created_at']),
+      pushedAt: parseTime(json['pushed_at']),
+    );
+  }
+}
+
+/// `GET /api/external/providers` 列表项。
+class ExternalProviderInfo {
+  const ExternalProviderInfo({
+    required this.id,
+    required this.label,
+    this.builtin = false,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String label;
+  final bool builtin;
+  final bool enabled;
+
+  factory ExternalProviderInfo.fromJson(Map<String, dynamic> json) => ExternalProviderInfo(
+        id: (json['id'] as String?) ?? '',
+        label: (json['label'] as String?) ?? '',
+        builtin: json['builtin'] == true,
+        enabled: json['enabled'] != false,
+      );
+}
+
+/// 外部检索单条命中（结果永不落库）。
+class ExternalHit {
+  const ExternalHit({
+    required this.title,
+    required this.url,
+    required this.provider,
+    required this.providerLabel,
+    this.summary,
+    this.imageUrl,
+    this.publishedAt,
+    this.tags = const [],
+    this.extractCode,
+    this.size,
+    this.existingItemId,
+  });
+
+  final String title;
+  final String url;
+  final String provider;
+  final String providerLabel;
+  final String? summary;
+  final String? imageUrl;
+  final DateTime? publishedAt;
+  final List<String> tags;
+  final String? extractCode;
+  final String? size;
+  final int? existingItemId;
+
+  factory ExternalHit.fromJson(Map<String, dynamic> json) => ExternalHit(
+        title: (json['title'] as String?)?.trim() ?? '',
+        url: (json['url'] as String?)?.trim() ?? '',
+        provider: (json['provider'] as String?) ?? '',
+        providerLabel: (json['providerLabel'] as String?) ?? '',
+        summary: _nullIfEmpty(json['summary'] as String?),
+        imageUrl: _nullIfEmpty(json['imageUrl'] as String?),
+        publishedAt: parseTime(json['publishedAt']),
+        tags: _stringList(json['tags']),
+        extractCode: _nullIfEmpty(json['extractCode'] as String?),
+        size: _nullIfEmpty(json['size'] as String?),
+        existingItemId: (json['existingItemId'] as num?)?.toInt(),
+      );
+}
+
+/// SSE 单帧 `type: "provider"` 的载荷。
+class ExternalProviderResult {
+  const ExternalProviderResult({
+    required this.provider,
+    required this.label,
+    required this.ok,
+    this.hits = const [],
+    this.error,
+    this.cached = false,
+    this.elapsedMs,
+  });
+
+  final String provider;
+  final String label;
+  final bool ok;
+  final List<ExternalHit> hits;
+  final String? error;
+  final bool cached;
+  final int? elapsedMs;
+
+  factory ExternalProviderResult.fromJson(Map<String, dynamic> json) {
+    final rawHits = json['hits'];
+    return ExternalProviderResult(
+      provider: (json['provider'] as String?) ?? '',
+      label: (json['label'] as String?) ?? '',
+      ok: json['ok'] == true,
+      hits: rawHits is List
+          ? rawHits.whereType<Map<String, dynamic>>().map(ExternalHit.fromJson).toList(growable: false)
+          : const [],
+      error: _nullIfEmpty(json['error'] as String?),
+      cached: json['cached'] == true,
+      elapsedMs: (json['elapsedMs'] as num?)?.toInt(),
+    );
+  }
+}
+
+/// 一次外部检索汇总。
+class ExternalSearchResponse {
+  const ExternalSearchResponse({
+    this.providers = const [],
+    this.totalHits = 0,
+    this.existingCount = 0,
+  });
+
+  final List<ExternalProviderResult> providers;
+  final int totalHits;
+  final int existingCount;
+
+  List<ExternalHit> get allHits => [
+        for (final p in providers)
+          if (p.ok) ...p.hits,
+      ];
+}
+
+/// `/api/me/subscriptions` 单条个人关注词。
+class UserSubscription {
+  const UserSubscription({
+    required this.id,
+    required this.keyword,
+    this.createdAt,
+    this.lastHitAt,
+  });
+
+  final int id;
+  final String keyword;
+  final DateTime? createdAt;
+  final DateTime? lastHitAt;
+
+  factory UserSubscription.fromJson(Map<String, dynamic> json) => UserSubscription(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        keyword: (json['keyword'] as String?) ?? '',
+        createdAt: parseTime(json['created_at']),
+        lastHitAt: parseTime(json['last_hit_at']),
+      );
+}
+
+/// `/api/me/block-rules` 单条个人屏蔽词。
+class UserBlockRule {
+  const UserBlockRule({
+    required this.id,
+    required this.pattern,
+    this.mode = 'keyword',
+    this.scope = 'all',
+    this.enabled = true,
+    this.hits = 0,
+    this.createdAt,
+  });
+
+  final int id;
+  final String pattern;
+  final String mode;
+  final String scope;
+  final bool enabled;
+  final int hits;
+  final DateTime? createdAt;
+
+  factory UserBlockRule.fromJson(Map<String, dynamic> json) => UserBlockRule(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        pattern: (json['pattern'] as String?) ?? '',
+        mode: (json['mode'] as String?) ?? 'keyword',
+        scope: (json['scope'] as String?) ?? 'all',
+        enabled: json['enabled'] == true || json['enabled'] == 1,
+        hits: (json['hits'] as num?)?.toInt() ?? 0,
+        createdAt: parseTime(json['created_at']),
+      );
+}
+
+/// `GET /api/me/block-rules` 响应。
+class BlockRulesOverview {
+  const BlockRulesOverview({
+    this.rules = const [],
+    this.totalBlocked = 0,
+    this.useGlobalBlocks = true,
+  });
+
+  final List<UserBlockRule> rules;
+  final int totalBlocked;
+  final bool useGlobalBlocks;
+
+  factory BlockRulesOverview.fromJson(Map<String, dynamic> json) {
+    final raw = json['rules'];
+    return BlockRulesOverview(
+      rules: raw is List
+          ? raw.whereType<Map<String, dynamic>>().map(UserBlockRule.fromJson).toList(growable: false)
+          : const [],
+      totalBlocked: (json['totalBlocked'] as num?)?.toInt() ?? 0,
+      useGlobalBlocks: json['useGlobalBlocks'] != false,
+    );
+  }
+}
+
+/// `/api/me/bot-tokens` 列表项（永远不含明文）。
+class BotTokenView {
+  const BotTokenView({
+    required this.id,
+    required this.name,
+    required this.tokenMask,
+    this.userId,
+    this.createdAt,
+    this.revokedAt,
+    this.lastUsedAt,
+    this.revoked = false,
+  });
+
+  final int id;
+  final String name;
+  final String tokenMask;
+  final int? userId;
+  final DateTime? createdAt;
+  final DateTime? revokedAt;
+  final DateTime? lastUsedAt;
+  final bool revoked;
+
+  factory BotTokenView.fromJson(Map<String, dynamic> json) => BotTokenView(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] as String?) ?? '',
+        tokenMask: (json['tokenMask'] as String?) ?? '',
+        userId: (json['userId'] as num?)?.toInt(),
+        createdAt: parseTime(json['createdAt']),
+        revokedAt: parseTime(json['revokedAt']),
+        lastUsedAt: parseTime(json['lastUsedAt']),
+        revoked: json['revoked'] == true,
+      );
+}
+
+/// 创建 / 轮换 Bot Token 响应（`token` 明文仅此一次返回）。
+class CreatedBotToken {
+  const CreatedBotToken({required this.token, required this.view});
+
+  final String token;
+  final BotTokenView view;
+
+  factory CreatedBotToken.fromJson(Map<String, dynamic> json) => CreatedBotToken(
+        token: (json['token'] as String?) ?? '',
+        view: json['view'] is Map<String, dynamic>
+            ? BotTokenView.fromJson(json['view'] as Map<String, dynamic>)
+            : const BotTokenView(id: 0, name: '', tokenMask: ''),
+      );
+}
+

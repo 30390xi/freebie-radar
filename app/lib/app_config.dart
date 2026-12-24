@@ -17,4 +17,28 @@ class AppConfig {
     }
     return value;
   }
+
+  /// 判断地址是否为本机或 RFC1918 局域网 / `.local` / `.lan`（用于明文 HTTP 策略提醒）。
+  static bool isLanOrLocalUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.host.isEmpty) return false;
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' || host == '::1' || host.endsWith('.local') || host.endsWith('.lan')) {
+      return true;
+    }
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final octets = parts.map(int.tryParse).toList(growable: false);
+    if (octets.any((o) => o == null || o < 0 || o > 255)) return false;
+    final a = octets[0]!;
+    final b = octets[1]!;
+    return a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
+  }
+
+  /// 是否为指向公网主机的明文 HTTP 地址。
+  static bool isPublicCleartextUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'http' || uri.host.isEmpty) return false;
+    return !isLanOrLocalUrl(raw);
+  }
 }

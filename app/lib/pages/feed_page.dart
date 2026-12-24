@@ -24,13 +24,21 @@ import 'profile_page.dart';
 /// 频道默认查询口径（真福利只要近 7 天、网盘只看 pan/course ……）也由服务端按 `preset` 展开，
 /// 这里只负责把用户显式选的条件拼进查询串。
 class FeedPage extends StatefulWidget {
-  const FeedPage({super.key});
+  const FeedPage({super.key, this.embedded = false, this.presetRequest});
+
+  /// 嵌在 4 Tab 底栏壳内时隐藏右上角重复的「我的」按钮。
+  final bool embedded;
+
+  /// 由「我的」等跨 Tab 入口触发切换固定视图（收藏/已关闭）。
+  final ValueNotifier<({int seq, String preset})?>? presetRequest;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
 }
 
-class _FeedPageState extends State<FeedPage> {
+class _FeedPageState extends State<FeedPage> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   late final AppState _state;
   late final FeedController _controller;
   final _searchController = TextEditingController();
@@ -54,6 +62,7 @@ class _FeedPageState extends State<FeedPage> {
     _state = AppScope.read(context);
     _lastLoggedIn = _state.isLoggedIn;
     _state.addListener(_onAppStateChanged);
+    widget.presetRequest?.addListener(_onPresetRequest);
     _pushStateSub = _state.pushItemStateChanges.listen(_onPushItemStateChanged);
     _pushNewSub = _state.pushNewItems.listen(_onPushNewItem);
     _controller = FeedController(
@@ -90,6 +99,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   void dispose() {
+    widget.presetRequest?.removeListener(_onPresetRequest);
     _state.removeListener(_onAppStateChanged);
     _controller.removeListener(_onControllerChanged);
     _pushStateSub?.cancel();
@@ -102,6 +112,11 @@ class _FeedPageState extends State<FeedPage> {
     super.dispose();
   }
 
+  void _onPresetRequest() {
+    final req = widget.presetRequest?.value;
+    if (req == null || !mounted) return;
+    unawaited(_selectPreset(req.preset));
+  }
   /// 登录/登出后服务端的个人状态口径变了，重取一次列表。
   void _onAppStateChanged() {
     if (_lastLoggedIn == _state.isLoggedIn) return;
@@ -313,6 +328,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final colors = AppColors.of(context);
     final taxonomy = _state.taxonomy;
     final channels = taxonomy?.visibleChannels ?? const <ChannelConfig>[];
@@ -320,14 +336,16 @@ class _FeedPageState extends State<FeedPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('资源雷达'),
-        actions: [
-          IconButton(
-            tooltip: '我的',
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: _openProfile,
-          ),
-          const SizedBox(width: AppSpace.xs),
-        ],
+        actions: widget.embedded
+            ? null
+            : [
+                IconButton(
+                  tooltip: '我的',
+                  icon: const Icon(Icons.account_circle_outlined),
+                  onPressed: _openProfile,
+                ),
+                const SizedBox(width: AppSpace.xs),
+              ],
       ),
       // 整块 body 跟着 controller 重建：频道条的选中态、搜索框、列表都读同一个 query，
       // 只包列表的话切频道后频道条高亮会停在旧频道上（看起来像没切）。
@@ -578,6 +596,7 @@ class _FeedPageState extends State<FeedPage> {
         backgroundColor: colors.surface,
         onRefresh: _controller.refresh,
         child: ListView.builder(
+          key: const PageStorageKey<String>('feed-scroll-list'),
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           itemCount: _controller.items.length + 1,
