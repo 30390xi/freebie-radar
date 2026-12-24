@@ -373,7 +373,7 @@ class _HtmlParser {
   }
 
   void _flushBlock() {
-    final spans = _spans.map((span) => ContentSpan(span.text.trimRight(), bold: span.bold, italic: span.italic, monospace: span.monospace, link: span.link)).toList();
+    final spans = List<ContentSpan>.of(_spans);
     _spans.clear();
     final pending = _pendingKind;
     _pendingKind = null;
@@ -385,11 +385,99 @@ class _HtmlParser {
             : _quoteDepth > 0
                 ? ContentBlockKind.quote
                 : ContentBlockKind.paragraph);
+
+    final normalized = kind == ContentBlockKind.code
+        ? spans
+        : _normalizeInlineWhitespace(spans);
+    if (normalized.isEmpty || normalized.every((span) => span.text.trim().isEmpty)) return;
+
     _blocks.add(ContentBlock(
       kind,
-      spans: spans,
+      spans: normalized,
       depth: _listStack.isEmpty ? 0 : _listStack.length - 1,
     ));
+  }
+
+  /// 按 HTML 空白折叠语义规整非 pre 块内的 span 空白与标点间距。
+  static List<ContentSpan> _normalizeInlineWhitespace(List<ContentSpan> rawSpans) {
+    final result = <ContentSpan>[];
+    final trailingPunct = RegExp(r'^[，。；：！？、）》】」』,.;:?!\)\]\}]');
+    final spaceBeforePunct = RegExp(r' +([，。；：！？、）》】」』,.;:?!\)\]\}])');
+    final spaceAfterOpen = RegExp(r'([（【《「『\(\[\{]) +');
+    final openPunctEnd = RegExp(r'[（【《「『\(\[\{]$');
+    final spaceAroundBreak = RegExp(r' *\n *');
+    final multiSpace = RegExp(r'[\t\r ]+');
+
+    for (final span in rawSpans) {
+      var text = span.text
+          .replaceAll(multiSpace, ' ')
+          .replaceAll(spaceAroundBreak, '\n')
+          .replaceAllMapped(spaceBeforePunct, (match) => match.group(1)!)
+          .replaceAllMapped(spaceAfterOpen, (match) => match.group(1)!);
+      if (text.isEmpty) continue;
+
+      if (result.isEmpty) {
+        text = text.trimLeft();
+        if (text.isEmpty) continue;
+      } else {
+        final prev = result.last.text;
+        // 相邻 span 首尾都是空白或前一个以左括号/左引号结尾，去掉后一个开头的空格。
+        if ((prev.endsWith(' ') || prev.endsWith('\n') || openPunctEnd.hasMatch(prev)) &&
+            text.startsWith(' ')) {
+          text = text.replaceFirst(RegExp(r'^ +'), '');
+        }
+        // 后一个 span 以标点或换行开头时，去掉前面紧邻的空格。
+        if (text.isNotEmpty && (trailingPunct.hasMatch(text) || text.startsWith('\n'))) {
+          while (result.isNotEmpty) {
+            final trimmed = result.last.text.replaceFirst(RegExp(r' +$'), '');
+            if (trimmed.isEmpty) {
+              result.removeLast();
+              continue;
+            }
+            if (trimmed != result.last.text) {
+              final last = result.last;
+              result[result.length - 1] = ContentSpan(
+                trimmed,
+                bold: last.bold,
+                italic: last.italic,
+                monospace: last.monospace,
+                link: last.link,
+              );
+            }
+            break;
+          }
+        }
+        if (text.isEmpty) continue;
+        // 再次处理因跨 span 去空格后出现的块首情况。
+        if (result.isEmpty) {
+          text = text.trimLeft();
+          if (text.isEmpty) continue;
+        }
+      }
+
+      result.add(ContentSpan(
+        text,
+        bold: span.bold,
+        italic: span.italic,
+        monospace: span.monospace,
+        link: span.link,
+      ));
+    }
+
+    while (result.isNotEmpty && result.last.text.trim().isEmpty) {
+      result.removeLast();
+    }
+    if (result.isNotEmpty) {
+      final last = result.last;
+      result[result.length - 1] = ContentSpan(
+        last.text.trimRight(),
+        bold: last.bold,
+        italic: last.italic,
+        monospace: last.monospace,
+        link: last.link,
+      );
+    }
+    return result;
   }
 
   /// 空白折叠：标签之间的换行/缩进在浏览器里也不显示。

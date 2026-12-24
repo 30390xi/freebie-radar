@@ -424,23 +424,39 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           if (state.pushAlertState == PushAlertState.permissionDenied) ...[
             const SizedBox(height: AppSpace.sm),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
+              padding: const EdgeInsets.all(AppSpace.md),
               decoration: BoxDecoration(
                 color: colors.alertSoft,
                 borderRadius: AppRadius.mdAll,
                 border: Border.all(color: colors.alert.withValues(alpha: 0.25)),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '系统通知权限未授予，无法弹出提醒。',
-                      style: AppType.meta.copyWith(color: colors.alert),
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.notifications_off_outlined, size: 18, color: colors.alert),
+                      const SizedBox(width: AppSpace.sm),
+                      Expanded(
+                        child: Text(
+                          '系统通知权限未授予，无法弹出提醒。',
+                          style: AppType.meta.copyWith(color: colors.alert, height: 1.5),
+                        ),
+                      ),
+                    ],
                   ),
-                  TextButton(
+                  const SizedBox(height: AppSpace.md),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.alert,
+                      side: BorderSide(color: colors.alert.withValues(alpha: 0.45)),
+                      backgroundColor: colors.surface,
+                      minimumSize: const Size.fromHeight(44),
+                    ),
                     onPressed: () => unawaited(state.openNotificationSettings()),
-                    child: const Text('去系统设置开启通知'),
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: const Text('去系统设置开启通知'),
                   ),
                 ],
               ),

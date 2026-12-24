@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -239,12 +240,33 @@ void main() {
       await tester.pumpAndSettle();
       await _capture(tester, key, outDir, '04-search-light.png');
 
-      // 5) 我的（浅色）
+      // 5) 我的（浅色）：滚动至完整露出「外观主题」分段控件与周围卡片
       await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      final profileScroll = tester.state<ScrollableState>(find.byType(Scrollable).last).position;
+      profileScroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('跟随系统'),
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.text('外观主题')),
+        alignment: 0.72,
+      );
       await tester.pumpAndSettle();
       await _capture(tester, key, outDir, '05-profile-light.png');
 
-      // 6) 我的（通知权限被拒提示态）
+      // 5b) 我的（浅色底部）：完整展示「外观主题」「站点」「关于」与「退出登录」
+      profileScroll.jumpTo(profileScroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await _capture(tester, key, outDir, '05b-profile-bottom-light.png');
+
+      // 6) 我的（通知权限被拒提示态）：完整展示提醒卡、铃铛图标与提示首行文字
+      profileScroll.jumpTo(0);
+      await tester.pumpAndSettle();
       host
         ..startResult = false
         ..permissionStatus = PushPermissionStatus.denied;
@@ -252,8 +274,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('去系统设置开启通知'),
-        200,
+        120,
         scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.text('新条目提醒')),
+        alignment: 0.08,
       );
       await tester.pumpAndSettle();
       await _capture(tester, key, outDir, '06-profile-perm-denied.png');
@@ -272,22 +299,33 @@ void main() {
       await state.setThemeMode(ThemeMode.light);
       await tester.pumpAndSettle();
       final detailKey = GlobalKey();
+      final detailNavKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         RepaintBoundary(
           key: detailKey,
           child: AppScope(
             state: state,
             child: MaterialApp(
+              navigatorKey: detailNavKey,
               debugShowCheckedModeBanner: false,
               theme: buildTheme(Brightness.light),
-              home: ItemDetailPage(
-                item: api.itemList.first,
-                onChanged: (_, {removed = false, restored = false}) {},
-              ),
+              home: const Scaffold(body: SizedBox.shrink()),
             ),
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      unawaited(
+        detailNavKey.currentState!.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => ItemDetailPage(
+              item: api.itemList.first,
+              onChanged: (_, {removed = false, restored = false}) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
       await _capture(tester, detailKey, outDir, '07-detail-light.png');
 
       // 10) Bot Token / Muse 页（含一次性明文）

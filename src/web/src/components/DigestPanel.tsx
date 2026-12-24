@@ -71,22 +71,24 @@ export function DigestPanel({
 
         {canAdmin && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={running}
-              onClick={async () => {
-                setRunning(true);
-                try {
-                  await onRunDaily();
-                } finally {
-                  setRunning(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-solid px-3.5 py-2 text-[12px] font-medium text-on-solid transition-colors hover:bg-solid-hover disabled:opacity-50"
-            >
-              {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
-              {t("立即生成今日精选")}
-            </button>
+            {digests.length > 0 && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={async () => {
+                  setRunning(true);
+                  try {
+                    await onRunDaily();
+                  } finally {
+                    setRunning(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-solid px-3.5 py-2 text-[12px] font-medium text-on-solid transition-colors hover:bg-solid-hover disabled:opacity-50"
+              >
+                {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+                {t("立即生成今日精选")}
+              </button>
+            )}
             <button
               type="button"
               disabled={weeklyRunning}

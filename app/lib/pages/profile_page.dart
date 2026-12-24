@@ -7,6 +7,7 @@ import '../feedback.dart';
 import '../update_check.dart';
 import '../widgets/press_scale.dart';
 import '../widgets/error_view.dart';
+import '../widgets/segmented_switch.dart';
 import 'login_page.dart';
 import 'push_settings_page.dart';
 import 'block_rules_page.dart';
@@ -320,6 +321,31 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ],
           ),
+          if (loggedIn) ...[
+            const SizedBox(height: AppSpace.xl),
+            Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: AppRadius.lgAll,
+                border: Border.all(color: colors.line),
+              ),
+              child: PressScale(
+                child: InkWell(
+                  onTap: _busy ? null : _logout,
+                  child: SizedBox(
+                    height: 48,
+                    child: Center(
+                      child: Text(
+                        '退出登录',
+                        style: AppType.bodyStrong.copyWith(color: colors.alert),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -389,11 +415,6 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ],
           ),
-          TextButton(
-            onPressed: _busy ? null : _logout,
-            style: TextButton.styleFrom(foregroundColor: colors.alert, padding: EdgeInsets.zero),
-            child: const Text('退出登录'),
-          ),
         ],
       ),
     );
@@ -431,23 +452,39 @@ class _ProfilePageState extends State<ProfilePage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.md),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
+              padding: const EdgeInsets.all(AppSpace.md),
               decoration: BoxDecoration(
                 color: colors.alertSoft,
                 borderRadius: AppRadius.mdAll,
                 border: Border.all(color: colors.alert.withValues(alpha: 0.25)),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '系统已禁止通知权限，请在系统设置中允许通知。',
-                      style: AppType.meta.copyWith(color: colors.alert),
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.notifications_off_outlined, size: 18, color: colors.alert),
+                      const SizedBox(width: AppSpace.sm),
+                      Expanded(
+                        child: Text(
+                          '系统已禁止通知权限，请在系统设置中允许通知。',
+                          style: AppType.meta.copyWith(color: colors.alert, height: 1.5),
+                        ),
+                      ),
+                    ],
                   ),
-                  TextButton(
+                  const SizedBox(height: AppSpace.md),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.alert,
+                      side: BorderSide(color: colors.alert.withValues(alpha: 0.45)),
+                      backgroundColor: colors.surface,
+                      minimumSize: const Size.fromHeight(44),
+                    ),
                     onPressed: () => state.openNotificationSettings(),
-                    child: const Text('去系统设置开启通知'),
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: const Text('去系统设置开启通知'),
                   ),
                 ],
               ),
@@ -472,33 +509,17 @@ class _ProfilePageState extends State<ProfilePage> {
             ],
           ),
           const SizedBox(height: AppSpace.md),
-          Wrap(
-            spacing: AppSpace.sm,
-            runSpacing: AppSpace.sm,
-            children: [
-              for (final entry in const [
-                (mode: ThemeMode.system, label: '跟随系统'),
-                (mode: ThemeMode.light, label: '浅色'),
-                (mode: ThemeMode.dark, label: '深色'),
-              ])
-                ChoiceChip(
-                  label: Text(entry.label),
-                  selected: current == entry.mode,
-                  onSelected: (_) {
-                    hapticSelection();
-                    state.setThemeMode(entry.mode);
-                  },
-                  showCheckmark: false,
-                  backgroundColor: colors.surfaceSubtle,
-                  selectedColor: colors.accentSoft,
-                  side: BorderSide(color: current == entry.mode ? colors.accent : colors.line),
-                  labelStyle: AppType.meta.copyWith(
-                    fontFamily: 'Roboto',
-                    color: current == entry.mode ? colors.accent : colors.ink600,
-                    fontWeight: current == entry.mode ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-            ],
+          SegmentedSwitch(
+            labels: const ['跟随系统', '浅色', '深色'],
+            selectedIndex: switch (current) {
+              ThemeMode.system => 0,
+              ThemeMode.light => 1,
+              ThemeMode.dark => 2,
+            },
+            onChanged: (index) {
+              hapticSelection();
+              state.setThemeMode(const [ThemeMode.system, ThemeMode.light, ThemeMode.dark][index]);
+            },
           ),
         ],
       ),

@@ -111,4 +111,38 @@ void main() {
     final parsed = ParsedContent.parse(raw);
     expect(parsed.blocks.single.plainText.length, lessThanOrEqualTo(8100));
   });
+
+  test('行内标签前的空格不被吞掉（如 赠送 <strong>Alan Wake 2</strong>）', () {
+    final parsed = ParsedContent.parse('<p>本周限时免费赠送 <strong>Alan Wake 2</strong>，点击领取。</p>');
+    expect(parsed.blocks.single.plainText, '本周限时免费赠送 Alan Wake 2，点击领取。');
+  });
+
+  test('HTML 换行缩进后接中文标点时不产生多余空格', () {
+    final parsed = ParsedContent.parse(
+      '<p>Epic 游戏商店本周限时免费<strong>赠送 Alan Wake 2</strong>\n    ，点击下方领取。</p>',
+    );
+    final text = parsed.blocks.single.plainText;
+    expect(text, contains('赠送 Alan Wake 2，点击'));
+    expect(text, isNot(contains('2 ，')));
+    expect(text, isNot(contains('2  ，')));
+  });
+
+  test('标签间正常空格保留，标点前与左括号后多余空格移除', () {
+    final parsed = ParsedContent.parse(
+      '<p>赠送 <b>Alan Wake 2</b> ，包含 （ 豪华版 ） 和 [ DLC ] !</p>',
+    );
+    final text = parsed.blocks.single.plainText;
+    expect(text, '赠送 Alan Wake 2，包含 （豪华版） 和 [DLC]!');
+    expect(parsed.blocks.single.spans.firstWhere((s) => s.text == 'Alan Wake 2').bold, isTrue);
+  });
+
+  test('连续多空格与换行折叠成单个空格，块首块尾无空格且保留样式 span', () {
+    final parsed = ParsedContent.parse(
+      '<p>   前面  \n\t  <b>加粗</b>   \n  <i>斜体</i>   \n   </p>',
+    );
+    final block = parsed.blocks.single;
+    expect(block.plainText, '前面 加粗 斜体');
+    expect(block.spans.firstWhere((s) => s.text.contains('加粗')).bold, isTrue);
+    expect(block.spans.firstWhere((s) => s.text.contains('斜体')).italic, isTrue);
+  });
 }

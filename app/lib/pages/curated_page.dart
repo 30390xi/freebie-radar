@@ -10,6 +10,7 @@ import '../models.dart';
 import '../widgets/error_view.dart';
 import '../widgets/item_tile.dart';
 import '../widgets/press_scale.dart';
+import '../widgets/segmented_switch.dart';
 import 'item_detail_page.dart';
 
 /// 精选 Tab：顶部分段控件切换「今日热点」（`/api/hot`）与「每日精选」（`/api/digests`）。
@@ -149,7 +150,7 @@ class _CuratedPageState extends State<CuratedPage> with AutomaticKeepAliveClient
           Container(
             color: colors.surface,
             padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.md),
-            child: _SegmentedSwitch(
+            child: SegmentedSwitch(
               labels: const ['今日热点', '每日精选'],
               selectedIndex: _segment,
               onChanged: _selectSegment,
@@ -280,11 +281,10 @@ class _CuratedPageState extends State<CuratedPage> with AutomaticKeepAliveClient
         children: [
           for (final w in words)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm + 2, vertical: 6),
               decoration: BoxDecoration(
                 color: w.delta > 0 ? colors.accentSoft : colors.surfaceSubtle,
                 borderRadius: AppRadius.smAll,
-                border: Border.all(color: w.delta > 0 ? colors.accent.withValues(alpha: 0.25) : colors.line),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -523,83 +523,6 @@ class _CuratedPageState extends State<CuratedPage> with AutomaticKeepAliveClient
   }
 }
 
-/// 简洁的 iOS 风格分段控件：1px 浅灰底槽 + 白色滑动高亮块。
-class _SegmentedSwitch extends StatelessWidget {
-  const _SegmentedSwitch({
-    required this.labels,
-    required this.selectedIndex,
-    required this.onChanged,
-  });
-
-  final List<String> labels;
-  final int selectedIndex;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final duration = AppMotion.of(context, AppMotion.standard);
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colors.surfaceSubtle,
-        borderRadius: AppRadius.mdAll,
-        border: Border.all(color: colors.line),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth / labels.length;
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: duration,
-                curve: AppMotion.ease,
-                left: width * selectedIndex,
-                top: 0,
-                bottom: 0,
-                width: width,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: AppRadius.smAll,
-                    border: Border.all(color: colors.line),
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  for (var i = 0; i < labels.length; i += 1)
-                    Expanded(
-                      child: Semantics(
-                        button: true,
-                        selected: i == selectedIndex,
-                        label: labels[i],
-                        excludeSemantics: true,
-                        child: InkWell(
-                          borderRadius: AppRadius.smAll,
-                          onTap: () => onChanged(i),
-                          child: Center(
-                            child: Text(
-                              labels[i],
-                              style: AppType.bodyStrong.copyWith(
-                                color: i == selectedIndex ? colors.ink950 : colors.ink500,
-                                fontWeight: i == selectedIndex ? FontWeight.w600 : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
 
 /// 日报/周报详情页：展示服务端按当前访客可见性重拼后的摘要正文与关联条目。
 class DigestDetailPage extends StatefulWidget {

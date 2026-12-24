@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   BookOpen,
   Download,
@@ -29,6 +30,8 @@ import type { FeedController } from "../hooks/useFeedController.ts";
 /** 左侧连续导轨（移动端为顶部收拢区）：品牌行、搜索、3 个一级入口、已选数据源指示与模式底栏。 */
 export function AppShell({ controller }: { controller: FeedController }) {
   const { tab, setTab, bootData, me, isPublicSite, setAuthOpen, setAuthHash, setWelcomeOpen, setRssOpen, guest, syncGuest, logout, search, setSearch, debounced, setDebounced, preset, source, setSource, setSourceDrawerOpen, searchRef, setSearchSeed, notify, stats, items, closedTotal, enabledSources, blockRules, refreshAll, handleTab, exportUrl } = controller;
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const showMobileSearch = mobileSearchOpen || search.trim().length > 0;
 
   const activeSecondaryView = SECONDARY_VIEWS.find((v) => v.key === preset);
   const sourceIndicator = source
@@ -133,6 +136,22 @@ export function AppShell({ controller }: { controller: FeedController }) {
             {stats.data?.totals.aiKept ?? "—"} {t("精选")}
           </span>
           <div className="mobile-toolbar flex items-center gap-0.5 lg:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSearchOpen((open) => {
+                  const next = !open;
+                  if (next) requestAnimationFrame(() => searchRef.current?.focus());
+                  return next;
+                });
+              }}
+              aria-expanded={showMobileSearch}
+              aria-label={showMobileSearch ? t("收起搜索") : t("展开搜索")}
+              title={showMobileSearch ? t("收起搜索") : t("展开搜索")}
+              className={ICON_BTN + (showMobileSearch ? " text-accent bg-brand-subtle" : "")}
+            >
+              <Search size={14} />
+            </button>
             <span className="flex items-center gap-0.5" data-tour="appearance">
               {themeNode}
               {langNode}
@@ -199,7 +218,7 @@ export function AppShell({ controller }: { controller: FeedController }) {
         )}
 
         {/* 搜索框（/ 快捷键聚焦） */}
-        <div className="mt-2.5 flex items-center gap-1.5 lg:mt-0" data-tour="search">
+        <div className={(showMobileSearch ? "mt-2.5 flex" : "hidden") + " items-center gap-1.5 lg:mt-0 lg:flex"} data-tour="search">
           <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-400" />
           <input
@@ -218,8 +237,8 @@ export function AppShell({ controller }: { controller: FeedController }) {
                 }
               }
             }}
-            placeholder={t("搜索资源、兑换码…")}
-            className="h-11 w-full rounded-md border border-ink-200 bg-surface pr-9 pl-8 text-[12px] text-ink-950 transition-colors outline-none placeholder:text-ink-400 focus:border-accent sm:h-8 sm:pr-8"
+            placeholder={t("搜索资源")}
+            className="h-11 w-full rounded-md border border-ink-200 bg-surface pr-9 pl-8 text-[12px] text-ink-950 transition-colors outline-none placeholder:text-ink-400 focus:border-accent sm:h-8 sm:pr-9 lg:pr-10"
           />
           {search ? (
             <button

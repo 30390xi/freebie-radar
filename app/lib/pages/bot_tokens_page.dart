@@ -191,26 +191,29 @@ class _BotTokensPageState extends State<BotTokensPage> {
 
   Widget _plaintextCard(AppColors colors, CreatedBotToken created) {
     return Container(
-      padding: const EdgeInsets.all(AppSpace.lg),
+      padding: const EdgeInsets.all(AppSpace.md),
       decoration: BoxDecoration(
-        color: colors.codeSoft,
+        color: colors.surfaceSubtle,
         borderRadius: AppRadius.lgAll,
-        border: Border.all(color: colors.code.withValues(alpha: 0.35)),
+        border: Border.all(color: colors.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              Icon(Icons.key_outlined, size: 16, color: colors.ink600),
+              const SizedBox(width: AppSpace.sm),
               Expanded(
                 child: Text(
                   '新 Token 明文仅展示这一次',
-                  style: AppType.bodyStrong.copyWith(color: colors.code),
+                  style: AppType.bodyStrong.copyWith(color: colors.ink950),
                 ),
               ),
               IconButton(
                 tooltip: '收起',
-                icon: Icon(Icons.close, size: 18, color: colors.code),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                icon: Icon(Icons.close, size: 18, color: colors.ink500),
                 onPressed: () => setState(() => _freshToken = null),
               ),
             ],
@@ -218,7 +221,7 @@ class _BotTokensPageState extends State<BotTokensPage> {
           const SizedBox(height: AppSpace.xs),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(AppSpace.md),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
             decoration: BoxDecoration(
               color: colors.surface,
               borderRadius: AppRadius.mdAll,
@@ -285,7 +288,7 @@ class _BotTokensPageState extends State<BotTokensPage> {
               style: AppType.body.copyWith(color: colors.ink950),
               decoration: const InputDecoration(
                 counterText: '',
-                hintText: '备注名称，如 我的 Muse',
+                hintText: '如：我的 Muse',
               ),
             ),
           ),
@@ -327,55 +330,72 @@ class _BotTokensPageState extends State<BotTokensPage> {
           for (var i = 0; i < _tokens.length; i += 1) ...[
             if (i > 0) Divider(height: 1, thickness: 1, indent: AppSpace.lg, color: colors.line),
             Padding(
-              padding: const EdgeInsets.all(AppSpace.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _tokens[i].name.isEmpty ? '未命名凭证' : _tokens[i].name,
-                          style: AppType.rowTitle.copyWith(
-                            color: _tokens[i].revoked ? colors.ink400 : colors.ink950,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _tokens[i].revoked ? colors.surfaceSubtle : colors.dealSoft,
-                          borderRadius: AppRadius.smAll,
-                        ),
-                        child: Text(
-                          _tokens[i].revoked ? '已撤销' : '有效',
-                          style: AppType.micro.copyWith(
-                            color: _tokens[i].revoked ? colors.ink400 : colors.deal,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpace.xs),
-                  Text(
-                    _tokens[i].tokenMask,
-                    style: AppType.meta.copyWith(fontFamily: 'monospace', color: colors.ink500),
-                  ),
-                  if (!_tokens[i].revoked) ...[
-                    const SizedBox(height: AppSpace.sm),
-                    Row(
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        OutlinedButton(
-                          onPressed: _busy ? null : () => unawaited(_rotate(_tokens[i])),
-                          child: const Text('轮换'),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                _tokens[i].name.isEmpty ? '未命名凭证' : _tokens[i].name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppType.rowTitle.copyWith(
+                                  color: _tokens[i].revoked ? colors.ink400 : colors.ink950,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: AppSpace.sm),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: _tokens[i].revoked ? colors.surfaceSubtle : colors.dealSoft,
+                                borderRadius: AppRadius.smAll,
+                              ),
+                              child: Text(
+                                _tokens[i].revoked ? '已撤销' : '有效',
+                                style: AppType.micro.copyWith(
+                                  color: _tokens[i].revoked ? colors.ink400 : colors.deal,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: AppSpace.sm),
-                        TextButton(
-                          style: TextButton.styleFrom(foregroundColor: colors.alert),
-                          onPressed: _busy ? null : () => unawaited(_revoke(_tokens[i])),
-                          child: const Text('撤销'),
+                        const SizedBox(height: AppSpace.xs),
+                        Text(
+                          _tokens[i].tokenMask,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.meta.copyWith(fontFamily: 'monospace', color: colors.ink500),
                         ),
                       ],
+                    ),
+                  ),
+                  if (!_tokens[i].revoked) ...[
+                    const SizedBox(width: AppSpace.sm),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(44, 44),
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+                      ),
+                      onPressed: _busy ? null : () => unawaited(_rotate(_tokens[i])),
+                      child: const Text('轮换'),
+                    ),
+                    const SizedBox(width: AppSpace.xs),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.alert,
+                        side: _busy ? null : BorderSide(color: colors.alert.withValues(alpha: 0.45)),
+                        minimumSize: const Size(44, 44),
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+                      ),
+                      onPressed: _busy ? null : () => unawaited(_revoke(_tokens[i])),
+                      child: const Text('撤销'),
                     ),
                   ],
                 ],

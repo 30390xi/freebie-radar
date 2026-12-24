@@ -471,35 +471,13 @@ export function ItemCard({
       onClick={() => onOpen(item)}
       data-item-id={item.id}
       className={
-        "panel feed-card group flex h-full cursor-pointer flex-col overflow-hidden transition-[border-color,background-color] duration-150 hover:border-ink-300 hover:bg-surface-hover/40 " +
+        "panel feed-card group flex cursor-pointer flex-col overflow-hidden transition-[border-color,background-color] duration-150 hover:border-ink-300 hover:bg-surface-hover/40 " +
         (item.read ? "opacity-75 hover:opacity-100" : "")
       }
     >
-      {/* 媒体位固定存在：无图帖采用结构化排版占位（图标 + 来源 + 价格/兑换码摘要），评分角标恒定右上角 */}
-      <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-ink-100 bg-canvas">
-        {hasImage ? (
+      {hasImage && (
+        <div className="feed-card-media relative aspect-[16/9] w-full overflow-hidden border-b border-ink-100 bg-canvas">
           <CategoryGlyph category={item.category} kind={item.kind} className="absolute inset-0 h-full w-full rounded-none" iconSize={34} />
-        ) : (
-          <div className="absolute inset-0 flex flex-col justify-between bg-canvas p-3.5 pr-12">
-            <div className="flex items-center gap-2 text-[11px] text-ink-500">
-              <CategoryGlyph category={item.category} kind={item.kind} className="h-7 w-7 rounded-md bg-surface" iconSize={16} />
-              <span className="truncate font-medium text-ink-700">{sourceName(item.source_id)}</span>
-            </div>
-            <div className="space-y-1">
-              <div className="text-[12px] font-medium text-ink-600">
-                {item.category ? t(categoryLabelForKind(item.category, item.kind)) : t("资源线索")}
-              </div>
-              {codes.length > 0 ? (
-                <div className="inline-flex max-w-full items-center truncate rounded bg-code-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-code">
-                  {codes[0]}
-                </div>
-              ) : item.kind !== "news" && item.kind !== "info" && item.kind !== "opensource" && (item.is_free === 1 || item.price === 0) ? (
-                <div className="text-[11px] font-medium text-deal">{t(OBTAIN_LABEL[item.obtain ?? "free"] ?? "直接白嫖")}</div>
-              ) : null}
-            </div>
-          </div>
-        )}
-        {hasImage && (
           <img
             src={item.image_url!}
             alt=""
@@ -513,25 +491,21 @@ export function ItemCard({
               (imgReady ? "opacity-100" : "opacity-0")
             }
           />
-        )}
-        <span
-          className={
-            "absolute top-2.5 right-2.5 rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums " +
-            (hasImage
-              ? scoreDisplay.value >= 70
+          <span
+            className={
+              "absolute top-2.5 right-2.5 rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums " +
+              (scoreDisplay.value >= 70
                 ? "bg-deal-solid text-on-solid"
-                : "bg-overlay text-white"
-              : scoreDisplay.value >= 70
-                ? "bg-deal-subtle text-deal"
-                : "bg-surface text-ink-700")
-          }
-          title={scoreDisplay.title}
-          data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
-        >
-          {Math.round(scoreDisplay.value)}
-          {scoreDisplay.adjusted ? (scoreDisplay.multiplier > 1 ? "↑" : "↓") : ""}
-        </span>
-      </div>
+                : "bg-overlay text-white")
+            }
+            title={scoreDisplay.title}
+            data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
+          >
+            {Math.round(scoreDisplay.value)}
+            {scoreDisplay.adjusted ? (scoreDisplay.multiplier > 1 ? "↑" : "↓") : ""}
+          </span>
+        </div>
+      )}
 
       <div className="flex flex-1 flex-col p-3.5 sm:p-4">
         <div className="mb-1.5 flex items-start justify-between gap-2">
@@ -543,6 +517,9 @@ export function ItemCard({
               }
               title={item.read ? t("已读") : t("未读")}
             />
+            {!hasImage && (
+              <CategoryGlyph category={item.category} kind={item.kind} className="h-5 w-5 rounded bg-canvas" iconSize={12} />
+            )}
             <span className="truncate font-medium text-ink-700">{sourceName(item.source_id)}</span>
             {item.category && (
               <>
@@ -554,8 +531,22 @@ export function ItemCard({
             {item.kind !== "news" && item.kind !== "info" && <PriceBadge item={item} />}
             {item.kind !== "news" && item.kind !== "info" && <ObtainBadge obtain={item.obtain} />}
           </div>
+          {!hasImage && (
+            <span
+              className={
+                "shrink-0 rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums " +
+                (scoreDisplay.value >= 70
+                  ? "bg-deal-subtle text-deal"
+                  : "bg-canvas text-ink-700")
+              }
+              title={scoreDisplay.title}
+              data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
+            >
+              {Math.round(scoreDisplay.value)}
+              {scoreDisplay.adjusted ? (scoreDisplay.multiplier > 1 ? "↑" : "↓") : ""}
+            </span>
+          )}
         </div>
-
         <h3
           className={
             "line-clamp-2 text-[14px] leading-snug font-semibold text-ink-950 transition-colors group-hover:text-accent " +

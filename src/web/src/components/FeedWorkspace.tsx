@@ -52,20 +52,24 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
               </section>}
               {/* 频道行：桌面并入 24h / 导出 / 刷新，移动端并入筛选触发按钮 */}
               <div className="channel-bar flex items-stretch border-b border-ink-200 bg-surface">
-                <div ref={channelRef} onScroll={syncChannelScroll} className="channel-nav no-scrollbar min-w-0 flex-1" role="group" aria-label={t("内容频道")} data-tour="channels">
-                  <SlidingPill containerRef={channelRef} activeKey={`${preset}:${channelTabs.length}`} />
-                  {channelTabs.map((p) => (
-                    <button
-                      key={p.key}
-                      type="button"
-                      aria-pressed={preset === p.key}
-                      onClick={() => switchPreset(p.key)}
-                      className="whitespace-nowrap transition-colors"
-                    >
-                      <p.icon size={12} />
-                      {p.label}
-                    </button>
-                  ))}
+                <div className="relative flex min-w-0 flex-1 items-stretch">
+                  <div ref={channelRef} onScroll={syncChannelScroll} className="channel-nav no-scrollbar min-w-0 flex-1" role="group" aria-label={t("内容频道")} data-tour="channels">
+                    <SlidingPill containerRef={channelRef} activeKey={`${preset}:${channelTabs.length}`} />
+                    {channelTabs.map((p) => (
+                      <button
+                        key={p.key}
+                        type="button"
+                        aria-pressed={preset === p.key}
+                        onClick={() => switchPreset(p.key)}
+                        className="whitespace-nowrap transition-colors"
+                      >
+                        <p.icon size={12} />
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  {channelScroll.left && <span className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-surface to-transparent" aria-hidden="true" />}
+                  {channelScroll.right && <span className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent" aria-hidden="true" />}
                 </div>
                 {(channelScroll.left || channelScroll.right) && <button type="button" className="channel-scroll-control" aria-label={channelScroll.right ? t("更多频道") : t("前面频道")}
                   onClick={() => channelRef.current?.scrollBy({ left: channelScroll.right ? 240 : -240, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}>
@@ -514,8 +518,8 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                   className={
                     "list-enter " +
                     (viewMode === "grid3"
-                      ? "grid grid-cols-1 gap-3.5 px-3.5 py-3 md:grid-cols-2 xl:grid-cols-3 sm:px-6 sm:py-4"
-                      : "grid grid-cols-1 gap-3.5 px-3.5 py-3 md:grid-cols-2 sm:px-6 sm:py-4")
+                      ? "grid grid-cols-1 items-start gap-3.5 px-3.5 py-3 md:grid-cols-2 xl:grid-cols-3 sm:px-6 sm:py-4"
+                      : "grid grid-cols-1 items-start gap-3.5 px-3.5 py-3 md:grid-cols-2 sm:px-6 sm:py-4")
                   }
                 >
                   {visible.map((item, index) => (

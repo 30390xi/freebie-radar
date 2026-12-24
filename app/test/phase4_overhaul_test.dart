@@ -62,8 +62,8 @@ void main() {
 
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, '深色'));
-      await tester.tap(find.widgetWithText(ChoiceChip, '深色'));
+      await tester.ensureVisible(find.text('深色'));
+      await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
 
       expect(state.themeMode, ThemeMode.dark);
@@ -305,9 +305,9 @@ void main() {
       expect(api.rotatedBotTokenIds, [1]);
       expect(find.textContaining('frbot_rotated_1_secret'), findsOneWidget);
 
-      await tester.ensureVisible(find.widgetWithText(TextButton, '撤销'));
+      await tester.ensureVisible(find.widgetWithText(OutlinedButton, '撤销'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '撤销'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '撤销'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '确认撤销'));
       await tester.pumpAndSettle();

@@ -491,7 +491,7 @@ html[data-theme="dark"] .category-glyph {
   display: flex;
   gap: 4px;
   overflow-x: auto;
-  padding: 0 24px;
+  padding: 0 28px 0 16px;
   border-bottom: 0;
 }
 .channel-nav button {
@@ -1189,8 +1189,8 @@ html[data-palette="liquid-glass"] .feed-card {
   transition: transform 620ms cubic-bezier(0.34, 1.28, 0.64, 1);
 }
 
-html[data-palette="liquid-glass"] .feed-card > div:first-child,
-html[data-palette="liquid-glass"] .feed-card > div:first-child > div {
+html[data-palette="liquid-glass"] .feed-card > .feed-card-media,
+html[data-palette="liquid-glass"] .feed-card > .feed-card-media > div {
   background-color: color-mix(in oklab, var(--lg-glass-bar) 72%, transparent);
   border-bottom-color: var(--lg-hairline);
 }
