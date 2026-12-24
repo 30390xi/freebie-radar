@@ -1,0 +1,58 @@
+# Fly.io 应用配置 (fly.toml)
+# 首次运行 `fly launch` 时可修改 app 名称与 primary_region。
+#
+# 关键提醒（SQLite 单写者）：
+# - Fly.io 的 `fly deploy` 默认创建 2 台 Machine（HA 模式）。
+# - 本项目使用单文件 SQLite（WAL 模式），务必执行 `fly deploy --ha=false`
+#   或部署后运行 `fly scale count 1`，确保始终只有 1 台 Machine 挂载该卷。
+# - fly.toml 不支持 max_machines_running 字段；实例数量由 `--ha=false` / `fly scale count` 控制。
+#
+# 密钥设置（勿将 ADMIN_TOKEN 明文写入本文件）：
+#   fly secrets set ADMIN_TOKEN="$(openssl rand -hex 24)"
+#
+# 手动创建 1 GB 数据卷（若走 fly launch / fly deploy 自动建卷，则读取下方 initial_size）：
+#   fly volumes create radar_data --region sin --size 1
+
+app = "freebie-radar"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # 单人自建设为 selfhost；公开站改为 public 并通过 fly secrets 配置 OAuth 凭据
+  SITE_MODE = "selfhost"
+  # 必须位于 [[mounts]].destination 挂载目录内，以持久化 SQLite 主库及 -wal/-shm 文件
+  DATABASE_PATH = "/data/radar.db"
+  HOST = "0.0.0.0"
+  PORT = "8788"
+
+[http_service]
+  internal_port = 8788
+  force_https = true
+  # 本项目内置定时采集/推送调度器，默认常驻 1 台 Machine（不自动休眠）。
+  # 按 Fly 官方建议，关闭 auto_stop_machines 时同步关闭 auto_start_machines。
+  # 若希望空闲停机（定时采集会暂停），可改为 auto_stop_machines = "stop"、
+  # auto_start_machines = true、min_machines_running = 0。
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[mounts]]
+  source = "radar_data"
+  destination = "/data"
+  # 仅在 fly launch / fly deploy 首次自动建卷时生效（手动建卷请传 --size 1）
+  initial_size = "1GB"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  # Dockerfile 设置 NODE_OPTIONS=--max-old-space-size=192，常驻约 80–100 MiB；
+  # 如订阅源较多或遇到 OOM，可上调为 "512mb"。
+  memory = "256mb"

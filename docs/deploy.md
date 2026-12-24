@@ -163,6 +163,73 @@ ADMIN_TOKEN=<够长的随机串>      # 否则管理区锁死，连自己都改�
 
 镜像基于 `node:24-alpine` 多阶段构建，运行时只保留生产依赖与 `dist/web`，常驻内存约 80–100 MiB。
 
+## PaaS 一键部署（Railway / Fly.io / Zeabur）
+
+仓库根目录提供了 `railway.toml` 与 `fly.toml` 两个模板，均直接复用根目录 `Dockerfile`（`node:24-alpine` 单容器、内置原生 `node:sqlite` WAL 模式、`EXPOSE 8788`、`VOLUME ["/data"]`、`HEALTHCHECK /health`）。如果只需要订阅结果而不愿管理 VPS 或 PaaS 账单，也可先看 [无 VPS 部署（Hub 订阅 / 静态模式）](deploy-no-vps.md)。
+
+> **重要前提（SQLite 单写者）**：三个平台挂卷后都必须确保**运行实例数保持 `1`**，不要开启水平多副本同时写同一个 SQLite 文件。此外，各平台的免费/试用额度政策均会调整，**不适合在不盯账单的情况下长期承载 7×24 采集**，上线前请务必核对当期官方定价页。
+
+### 关键环境变量（PaaS 必看）
+
+| 变量名 | 默认值（代码 / Docker） | 说明 |
+|---|---|---|
+| `ADMIN_TOKEN` | 留空 | **必填（强烈建议）**：容器固定 `NODE_ENV=production` 且 `HOST=0.0.0.0`，未设置时管理区会被锁定并返回 `403`。请通过各平台 Secrets / Variables 注入 24 位以上随机串，不要提交明文。 |
+| `SITE_MODE` | `auto` | 合法值：`selfhost` / `public` / `auto`。单人自建推荐显式设为 `selfhost`；多用户公开站设为 `public` 并配好 OAuth 凭据（见 [公开站：登录与个人隔离](accounts.md)）。 |
+| `DATABASE_PATH` | 代码 `./data/radar.db`；Docker `/data/radar.db` | SQLite 主库路径（代码只读取 `DATABASE_PATH`，无 `DB_PATH` 等别名；`config.ts` 中预留的 `DATABASE_DIR` 当前未被使用）。**必须落在持久化 Volume 挂载目录内**（如 `/data/radar.db`），确保主库与 `-wal`/`-shm` 一起落盘持久化，否则重启/重建即丢数据。 |
+| `PORT` | `8788` | 可选：PaaS 平台自动注入 `PORT` 时，服务会自动监听 `process.env.PORT`（需为正整数）。`HOST` 在 Dockerfile 中已设为 `0.0.0.0`。 |
+
+### 1. Railway（使用 `railway.toml`）
+
+1. **前置准备**：Fork 或推送仓库至 GitHub，准备一个 Railway 账号。
+2. **创建项目与服务**：在 Railway Dashboard 新建项目 → `Deploy from GitHub repo` 选择本仓库。Railway 会自动识别 `railway.toml`（`builder = "DOCKERFILE"`、`healthcheckPath = "/health"`、`healthcheckTimeout = 60`、`restartPolicyType = "ON_FAILURE"`）。
+3. **挂载持久化 Volume**：进入该服务的 `Settings` / `Volumes` 添加 Volume，**Mount Path 填 `/data`**（须与 `DATABASE_PATH=/data/radar.db` 对齐）。建议大小 `1 GB`（注意：Free / Trial 套餐单卷上限为 `0.5 GB`，Hobby 及以上支持更大卷）。**保持 replica 数量为 `1`**。
+4. **配置环境变量**：在 `Variables` 中添加 `ADMIN_TOKEN=<随机串>`、`SITE_MODE=selfhost`、`DATABASE_PATH=/data/radar.db`（`PORT` 由 Railway 自动注入，无需手写）。
+5. **域名与健康检查**：在 `Settings → Networking` 生成 `*.up.railway.app` 公网域名（或绑定自定义域名）。部署成功后 Railway 会自动探活 `GET /health`（无鉴权、不受登录墙与限流拦截）。
+6. **首次登录验证**：执行 `curl https://<你的域名>/health` 确认返回 `{"ok":true,...}`；打开网页进入管理区，填入 `ADMIN_TOKEN` 验证可读写设置。
+
+> **费用与限制提示**：Railway 官方已将 `railway.toml`（Config as Code）标记为弃用（预计兼容旧服务至 `2027-01-01`，新项目可留意其 Infrastructure as Code 文档）。定价方面，无长期无限制免费层：Free 套餐（$0/月，含 $5 用量、单卷上限 `0.5 GB`、空闲 5–10 分钟无出站流量会休眠）与新账号 30 天 Trial（一次性 $5 额度、单卷 `0.5 GB`）均有限额；如需常驻不休眠、1 GB 以上卷或容器自定义域名，需订阅 Hobby（$5/月起，含 $5 用量，超额按量计费）。请以 [Railway 官方定价页](https://docs.railway.com/pricing/plans) 当期口径为准。
+
+### 2. Fly.io（使用 `fly.toml`）
+
+1. **前置准备**：安装 `flyctl` 并执行 `fly auth login`。按需修改 `fly.toml` 顶部的 `app` 名称与 `primary_region`（默认示例 `sin`）。
+2. **创建应用（不立即部署）**：在仓库根目录运行：
+   ```bash
+   fly launch --no-deploy --copy-config
+   ```
+3. **创建持久化 Volume**：手动创建 1 GB 卷（名称须与 `fly.toml` 的 `[[mounts]].source` 一致）：
+   ```bash
+   fly volumes create radar_data --region sin --size 1
+   ```
+   （若跳过手动建卷，首次 `fly launch` / `fly deploy` 会按 `initial_size = "1GB"` 自动建卷。）
+4. **设置 Secrets**：切勿将明文密钥写入 `fly.toml`：
+   ```bash
+   fly secrets set ADMIN_TOKEN="$(openssl rand -hex 24)"
+   ```
+   如需公开站模式，同步修改 `fly.toml` 的 `SITE_MODE = "public"` 并用 `fly secrets set` 注入 OAuth 凭据。
+5. **单实例部署**：`fly deploy` 默认会起 2 台 Machine，**SQLite 场景务必加 `--ha=false`**：
+   ```bash
+   fly deploy --ha=false
+   ```
+   部署后可用 `fly status` 与 `fly scale count 1` 确认始终只有 **1 台** Machine 运行并挂载 `radar_data` 卷（`fly.toml` 不支持 `max_machines_running` 字段）。
+6. **域名、健康检查与首次验证**：Fly 自动分配 `https://<app>.fly.dev` 并按 `[[http_service.checks]]` 每 30 秒探活 `GET /health`（`grace_period = "30s"`）。执行 `curl https://<app>.fly.dev/health` 确认 `{"ok":true,...}`，再打开网页使用 `ADMIN_TOKEN` 登录管理区。
+
+> **费用与限制提示**：Fly.io 已取消早年无卡长期常驻免费层。当前新账号无卡仅有一笔一次性 `$1` 额度（7 天有效，且单台 Machine 连续运行 5 分钟会被强制停机）；绑卡后 Free 套餐提供每月 `$5` 用量额度，但**一旦超额会自动升为 Developer 并从整月第 1 美分起按量计费**。参考低价区 `shared-cpu-1x`（256 MB）常驻约 `$2.19/30 天`、Volume 约 `$0.15/GB/月`（停机或卸载仍计费），叠加出站流量仍可能产生费用。请以 [Fly.io 官方定价页](https://docs.fly.io/about/pricing) 当期口径为准。
+
+### 3. Zeabur（Dockerfile 直接部署）
+
+1. **前置准备**：准备 Zeabur 账号并关联 GitHub 仓库。
+2. **创建项目与服务**：在 Zeabur Dashboard 新建 Project → Add Service → 从 GitHub 选择本仓库。Zeabur 会自动检测根目录 `Dockerfile` 并构建镜像（默认暴露端口 `8788`）。
+3. **挂载持久化 Volume**：在服务的 `Volumes`（Persistent Volume）中添加挂载，**Mount Path 填 `/data`**，确保 SQLite 数据文件及 WAL/SHM 在重启后保留。**实例数保持 `1`**。
+4. **配置环境变量**：在 `Variables` 中添加：
+   - `ADMIN_TOKEN=<24 位以上随机串>`
+   - `SITE_MODE=selfhost`
+   - `DATABASE_PATH=/data/radar.db`
+   - `PORT=8788`（或使用 Zeabur 自动注入的 `PORT`）
+5. **绑定域名与健康检查**：在 `Networking` 中生成 `*.zeabur.app` 域名（或绑定自定义域名，指向容器端口 `8788` / 注入的 `PORT`）；如配置健康检查路径，填 `/health`。
+6. **首次登录验证**：执行 `curl https://<你的域名>/health` 确认返回 `{"ok":true,...}`，访问网页并输入 `ADMIN_TOKEN` 验证管理区可正常保存配置。
+
+> **费用与限制提示**：Zeabur 的免费与开发者额度政策经常调整。当前 Free 套餐（$0/月，无需绑卡）在无请求一段时间后会自动休眠（冷启动延迟且会中断定时采集），且不含 SLA、自动数据库备份或日志转发；个人常驻项目通常需升级至 Dev（$5/月起）或 Pro（$19/月起）。请以 [Zeabur 官方定价页](https://zeabur.com/docs/en-US/pricing) 当期口径为准。
+
 ## 反向代理（Nginx / Caddy）
 
 建议使用 Caddy 或 Nginx 配置 HTTPS 反代并设置强 `ADMIN_TOKEN`：

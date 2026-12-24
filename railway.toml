@@ -1,0 +1,27 @@
+# Railway Config as Code (railway.toml)
+# 注意：Railway 官方已将 Config as Code 标记为弃用（预计兼容旧服务至 2027-01-01），
+# 新项目请同步留意 Railway Infrastructure as Code 文档；现有服务仍读取本文件时可直接使用。
+#
+# 持久化 Volume（Railway 不在 railway.toml 中声明卷，请在 Dashboard 或 CLI 挂载）：
+# - Mount Path：/data（须与 Dockerfile 的 ENV DATABASE_PATH=/data/radar.db 对齐）
+# - 大小建议：1 GB（Free / Trial 套餐单卷上限 0.5 GB，Hobby 及以上支持 1–5 GB）
+# - 实例数：保持 1 个 replica（SQLite 单写者，不支持多副本并发写同一卷）
+#
+# 关键环境变量（在 Railway Dashboard -> Variables 配置，勿提交明文）：
+# - ADMIN_TOKEN=<24 位以上随机字符串>（容器 NODE_ENV=production 且 HOST=0.0.0.0，未设将锁定管理区返回 403）
+# - SITE_MODE=selfhost（单人自建；公开站改为 public 并配置 OAuth 凭据）
+# - DATABASE_PATH=/data/radar.db（Dockerfile 已默认设置，确保位于 /data 挂载目录内）
+# - PORT（Railway 自动注入 PORT，服务端自动监听 process.env.PORT）
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# 默认沿用 Dockerfile CMD: ["node", "--no-warnings", "src/server/index.ts"]
+# startCommand = "node --no-warnings src/server/index.ts"
+healthcheckPath = "/health"
+# 启动期需完成 SQLite 迁移与聚类缓存预热（实测 8–9s），预留 60s 探活宽限期
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
