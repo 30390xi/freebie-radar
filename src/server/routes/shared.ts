@@ -864,6 +864,8 @@ export function poolIndexHint(): string {
 /** 测试用：清空聚类索引缓存（warmClusterCache 的「已建过就不建」需要）。 */
 export function resetClusterIndexCacheForTests(): void {
   clusterIndexCache.clear();
+  lastFingerprintsRev = "";
+  lastFingerprintsMap = null;
 }
 
 export function resetClusterPoolIndexCache(): void {
@@ -1007,8 +1009,9 @@ export const clusterIndexCache = new Map<string, ClusterCacheEntry>();
 /** 重建次数与「这一轮重建了哪些组合」：给测试断言「只有变化的那个组合失效」用。 */
 export let clusterBuildCount = 0;
 export let lastScopeRebuilt: string[] = [];
-export function clusterBuildStats(): { builds: number; lastRebuilt: string[] } {
-  return { builds: clusterBuildCount, lastRebuilt: [...lastScopeRebuilt] };
+let fingerprintScanCount = 0;
+export function clusterBuildStats(): { builds: number; lastRebuilt: string[]; fingerprintScans: number } {
+  return { builds: clusterBuildCount, lastRebuilt: [...lastScopeRebuilt], fingerprintScans: fingerprintScanCount };
 }
 
 /**
@@ -1058,6 +1061,24 @@ export function clusterFingerprints(): Map<string, string> {
  *
  * 返回这次真正建了几个组合、用了多久，给启动日志用。
  */
+let lastFingerprintsRev = "";
+let lastFingerprintsMap: Map<string, string> | null = null;
+
+/**
+ * 按 dbRevision() 记忆化 clusterFingerprints()：两次扫描间 items 无写行变更时指纹结果必然相同，
+ * TTL 到期直接拿上次指纹续期，跳过全表 SUM/MAX 扫描（8.4 万条库实测 0.2–0.9s，跨 TTL 首请求主因）。
+ * items 任何真实写入都会推高 dbRevision()（本连接 total_changes 或其他连接 PRAGMA data_version），届时重算指纹差分。
+ */
+function cachedClusterFingerprints(): Map<string, string> {
+  const rev = dbRevision();
+  if (lastFingerprintsMap && lastFingerprintsRev === rev) return lastFingerprintsMap;
+  const map = clusterFingerprints();
+  lastFingerprintsMap = map;
+  lastFingerprintsRev = dbRevision();
+  fingerprintScanCount += 1;
+  return map;
+}
+
 export async function warmClusterCache(
   log: (msg: string) => void = console.log,
 ): Promise<{ combos: number; built: number; reused: number; ms: number }> {
@@ -1066,7 +1087,7 @@ export async function warmClusterCache(
     "SELECT DISTINCT kind, category FROM items WHERE status = 'active' AND deleted_at IS NULL",
   );
   const now = Date.now();
-  const fingerprints = clusterFingerprints();
+  const fingerprints = cachedClusterFingerprints();
   let built = 0;
   let reused = 0;
   for (const { kind, category } of combos) {
@@ -1110,7 +1131,7 @@ export function createClusterScope(): (kind: string | null | undefined, category
   // 指纹查询本身要扫一遍 items：只有真的遇到过期条目时才去取，全命中的请求是零成本
   let fingerprints: Map<string, string> | null = null;
   const fingerprintOf = (key: string): string => {
-    if (!fingerprints) fingerprints = clusterFingerprints();
+    if (!fingerprints) fingerprints = cachedClusterFingerprints();
     return fingerprints.get(key) ?? "0:0::0:0";
   };
   lastScopeRebuilt = [];
