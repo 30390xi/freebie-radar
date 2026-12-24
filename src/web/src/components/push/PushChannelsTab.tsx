@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BellRing, Bot, ListOrdered, Loader2, RotateCcw, Send, Settings2 } from "lucide-react";
+import { BellRing, Bot, Info, ListOrdered, Loader2, RotateCcw, Send, Settings2 } from "lucide-react";
 import { t } from "../../lib/i18n.ts";
 import type { AiFallbackMode, PushPayload, PushSettings } from "../../types.ts";
 
@@ -169,8 +169,9 @@ export function PushChannelsTab({
       </section>
 
       {!payload.ready && (
-        <div className="rounded-lg border border-code-border bg-code-subtle p-3.5 text-[12px] text-code">
-          {t("当前渠道尚未就绪。个人用户请先在「我的」保存渠道凭据；自建站请检查服务端推送配置。规则可以先保存，但不会发送消息。")}
+        <div className="flex items-start gap-2 rounded-md border border-ink-200 bg-canvas-subtle px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-600">
+          <Info size={14} className="mt-0.5 shrink-0 text-ink-400" aria-hidden="true" />
+          <span>{t("当前渠道尚未就绪。个人用户请先在「我的」保存渠道凭据；自建站请检查服务端推送配置。规则可以先保存，但不会发送消息。")}</span>
         </div>
       )}
 

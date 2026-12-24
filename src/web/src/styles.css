@@ -549,9 +549,31 @@ html[data-theme="dark"] .category-glyph {
   .feed-controls .filter-category > button { width: 100%; justify-content: space-between; }
   .setup-step { padding: 10px 6px; flex-direction: column; gap: 6px; text-align: center; }
   .setup-step .step-note { display: none; }
-  .resource-row .row-title { font-size: 14px; line-height: 1.5; }
-  .resource-row .row-actions > button, .resource-row .row-actions > a {
-    min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center;
+  .resource-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "lead title title"
+      "summary summary summary"
+      "codes codes codes"
+      "badges badges actions"
+      "meta meta actions";
+    align-items: start;
+    column-gap: 10px;
+    row-gap: 0;
+  }
+  .resource-row .row-lead { grid-area: lead; }
+  .resource-row .row-main,
+  .resource-row .row-head,
+  .resource-row .row-end { display: contents; }
+  .resource-row .row-title { grid-area: title; min-width: 0; font-size: 14px; line-height: 1.32; }
+  .resource-row .row-badges { grid-area: badges; min-width: 0; align-self: end; margin-top: 4px; }
+  .resource-row .row-summary { grid-area: summary; min-width: 0; margin-top: 3px; }
+  .resource-row .row-codes { grid-area: codes; min-width: 0; margin-top: 3px; }
+  .resource-row .row-meta { grid-area: meta; min-width: 0; align-self: start; margin-top: 2px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .resource-row .row-actions { grid-area: actions; align-self: center; margin-left: 0; }
+  .resource-row .row-actions button, .resource-row .row-actions a {
+    min-width: 44px; min-height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
   }
 }
 
@@ -823,7 +845,7 @@ html:not([data-palette="liquid-glass"]) :is(.workspace-rail, .feed-card, .highli
   .workspace-rail .mobile-toolbar button, .workspace-rail .mobile-toolbar a, .workspace-rail .mobile-toolbar summary { width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-color: transparent; background: transparent; }
   .workspace-rail .mobile-toolbar summary { border: 1px solid transparent; }
   .workspace-rail .mobile-toolbar button:hover, .workspace-rail .mobile-toolbar a:hover, .workspace-rail .mobile-toolbar summary:hover { background: var(--color-canvas-subtle); }
-  .resource-row .row-actions > button, .resource-row .row-actions > a, .feed-card .card-actions > button, .feed-card .card-actions > a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .resource-row .row-actions button, .resource-row .row-actions a, .feed-card .card-actions > button, .feed-card .card-actions > a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .filter-chip { min-height: 44px; }
   .filter-chip button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
   .workspace-scope { gap: 10px; }

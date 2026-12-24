@@ -23,6 +23,14 @@ export function countUnhealthySources(sources: Source[]): number {
         Boolean(s.alerted_at)),
   ).length;
 }
+export function formatPushChannel(channel: string | undefined): string {
+  const ch = (channel ?? "").trim().toLowerCase();
+  if (!ch || ch === "none") return t("未配置通道");
+  if (ch === "telegram") return "Telegram";
+  if (ch === "webhook") return "Webhook";
+  if (ch === "app") return "App";
+  return channel!;
+}
 
 /** 管理首页 #admin：4 张健康概览卡（点击直达对应子页）+ 快捷入口。 */
 export function AdminOverview({
@@ -186,7 +194,7 @@ export function AdminOverview({
           <div className="truncate text-[12px] text-ink-500">
             {push
               ? push.settings.enabled
-                ? t("近 24h · 队列 {q} · {ch}", { q: push.stats.queued, ch: push.channel })
+                ? t("近 24h · 队列 {q} · {ch}", { q: push.stats.queued, ch: formatPushChannel(push.channel) })
                 : t("推送已关闭 · 近 24h {n} 条", { n: push.stats.pushedLast24h })
               : t("加载推送状态…")}
           </div>

@@ -272,6 +272,7 @@ export const EN_ADMIN: Record<string, string> = {
   "推送投递状态": "Push delivery",
   "{ok} 成功 · {fail} 失败": "{ok} sent · {fail} failed",
   "近 24h · 队列 {q} · {ch}": "Last 24h · queue {q} · {ch}",
+  "未配置通道": "No channel configured",
   "推送已关闭 · 近 24h {n} 条": "Push off · {n} in 24h",
   "加载推送状态…": "Loading push status…",
   "用户与待处理": "Users & pending",

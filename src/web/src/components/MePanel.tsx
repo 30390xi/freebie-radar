@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Bell,
   Bot,
@@ -216,6 +216,23 @@ export function MePanel({
     </div>
   );
 
+  const subnavRef = useRef<HTMLElement | null>(null);
+  const [subnavScroll, setSubnavScroll] = useState({ left: false, right: false });
+  const syncSubnavScroll = useCallback(() => {
+    const el = subnavRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setSubnavScroll((cur) => (cur.left === left && cur.right === right ? cur : { left, right }));
+  }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(syncSubnavScroll);
+    window.addEventListener("resize", syncSubnavScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", syncSubnavScroll);
+    };
+  }, [section, me, syncSubnavScroll]);
   return (
     <div className="me-panel mx-auto max-w-[1040px] space-y-5">
       <PageHeading
@@ -228,23 +245,33 @@ export function MePanel({
         }
       />
 
-      <nav className="subnav-tabs no-scrollbar" role="tablist" aria-label={t("个人中心导航")}>
-        {SECTION_TABS.map((item) => {
-          const active = section === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onSectionChange(item.key)}
-            >
-              <item.icon size={14} className={active ? "text-accent" : "text-ink-400"} aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <div className="subnav-scroll-wrap relative min-w-0">
+        <nav
+          ref={subnavRef}
+          onScroll={syncSubnavScroll}
+          className="subnav-tabs no-scrollbar pr-6"
+          role="tablist"
+          aria-label={t("个人中心导航")}
+        >
+          {SECTION_TABS.map((item) => {
+            const active = section === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSectionChange(item.key)}
+              >
+                <item.icon size={14} className={active ? "text-accent" : "text-ink-400"} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        {subnavScroll.left && <span className="pointer-events-none absolute top-0 bottom-px left-0 w-6 bg-gradient-to-r from-surface to-transparent" aria-hidden="true" />}
+        {subnavScroll.right && <span className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-gradient-to-l from-surface to-transparent" aria-hidden="true" />}
+      </div>
 
       {personalSuspended && me && (
         <div role="status" className="rounded-lg border border-code-border bg-code-subtle px-4 py-2.5 text-[12px] text-code">

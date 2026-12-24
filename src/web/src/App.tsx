@@ -9,7 +9,7 @@ import { ModalHost } from "./components/ModalHost.tsx";
 import { GlassEffects } from "./components/GlassEffects.tsx";
 import { LoginWall } from "./components/LoginWall.tsx";
 import { t } from "./lib/i18n.ts";
-import { isHighlightTab } from "./lib/navigation.ts";
+import { formatBreadcrumb, isHighlightTab } from "./lib/navigation.ts";
 import { ADMIN_ENTRIES, ADMIN_TABS, REPO_URL } from "./lib/shellConstants.ts";
 import { useFeedController } from "./hooks/useFeedController.ts";
 
@@ -41,18 +41,15 @@ export function App() {
         {tab !== "feed" && (
         <header className="sticky top-0 z-20 hidden h-12 items-center justify-between gap-4 border-b border-ink-200 bg-surface px-6 lg:flex">
           <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span className="text-ink-500">
-              {tab === "me"
+            {(() => {
+              const parent = tab === "me"
                 ? t("个人中心")
                 : isAdminArea
                   ? (isPublicSite ? t("管理工作台") : t("站点设置"))
                   : isHighlightTab(tab)
                     ? t("热点·精选")
-                    : t("公开内容")}
-            </span>
-            <ChevronRight size={12} className="text-ink-300" />
-            <span className="font-medium text-ink-900">
-              {tab === "me"
+                    : t("公开内容");
+              const child = tab === "me"
                 ? {
                     account: t("账号与密码"),
                     rules: t("订阅与屏蔽"),
@@ -63,8 +60,22 @@ export function App() {
                   }[meSection]
                 : tab === "admin"
                   ? t("概览")
-                  : (tabs.find((item) => item.key === tab)?.label ?? t("设置"))}
-            </span>
+                  : (tabs.find((item) => item.key === tab)?.label ?? t("设置"));
+              const crumbs = formatBreadcrumb(parent, child);
+              return (
+                <>
+                  <span className={crumbs.length === 1 ? "font-medium text-ink-900" : "text-ink-500"}>
+                    {crumbs[0]}
+                  </span>
+                  {crumbs[1] && (
+                    <>
+                      <ChevronRight size={12} className="text-ink-300" />
+                      <span className="font-medium text-ink-900">{crumbs[1]}</span>
+                    </>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-500">

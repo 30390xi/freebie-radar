@@ -222,7 +222,7 @@ export function CompactRow({
       data-item-id={item.id}
       data-active={active ? "true" : undefined}
       className={
-        "resource-row group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 border-b border-l-2 border-b-ink-100 py-2.5 pr-3 pl-2.5 transition-colors last:border-b-0 sm:flex sm:items-center sm:gap-x-3 sm:gap-y-0 sm:py-2.5 sm:pr-5 sm:pl-4 " +
+        "resource-row group cursor-pointer border-b border-l-2 border-b-ink-100 py-1.5 pr-3.5 pl-2.5 transition-colors last:border-b-0 sm:flex sm:items-center sm:gap-x-3 sm:gap-y-0 sm:py-2.5 sm:pr-5 sm:pl-4 " +
         (active
           ? "border-l-accent bg-brand-subtle/40 "
           : selected
@@ -233,84 +233,86 @@ export function CompactRow({
       }
     >
       {/* 未读圆点 + 纯数字评分 */}
-      <div className="flex shrink-0 items-center gap-2 pt-0.5 sm:pt-0">
+      <div className="row-lead flex shrink-0 flex-col items-center gap-0.5 pt-0.5 sm:flex-row sm:items-center sm:gap-2 sm:pt-0">
         {/* 固定符号槽：行高由标题/元信息决定，24px 的符号不会把它撑高 */}
         <CategoryGlyph category={item.category} kind={item.kind} />
-        <span
-          className={
-            "lg-unread-dot h-[7px] w-[7px] rounded-full " +
-            (item.read ? "border border-ink-300 bg-transparent" : "bg-accent-solid")
-          }
-          title={item.read ? t("已读") : t("未读")}
-        />
-        <span
-          className={
-            "w-7 text-right font-mono text-[12px] font-semibold tabular-nums " +
-            (scoreDisplay.value >= 70
-              ? "text-deal"
-              : scoreDisplay.value >= 45
-                ? "text-ink-700"
-                : "text-ink-400") +
-            (scoreDisplay.adjusted ? " underline decoration-dotted underline-offset-2" : "")
-          }
-          title={scoreDisplay.title}
-          data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
-        >
-          {Math.round(scoreDisplay.value)}
-        </span>
+        <div className="flex items-center gap-1 sm:contents">
+          <span
+            className={
+              "lg-unread-dot h-[7px] w-[7px] rounded-full " +
+              (item.read ? "border border-ink-300 bg-transparent" : "bg-accent-solid")
+            }
+            title={item.read ? t("已读") : t("未读")}
+          />
+          <span
+            className={
+              "w-6 text-right font-mono text-[11px] font-semibold tabular-nums sm:w-7 sm:text-[12px] " +
+              (scoreDisplay.value >= 70
+                ? "text-deal"
+                : scoreDisplay.value >= 45
+                  ? "text-ink-700"
+                  : "text-ink-400") +
+              (scoreDisplay.adjusted ? " underline decoration-dotted underline-offset-2" : "")
+            }
+            title={scoreDisplay.title}
+            data-personal-score={scoreDisplay.hasPersonal ? Math.round(scoreDisplay.value) : undefined}
+          >
+            {Math.round(scoreDisplay.value)}
+          </span>
+        </div>
       </div>
 
       {/* 主信息 */}
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <div className="row-main min-w-0 flex-1">
+        <div className="row-head flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 sm:gap-x-2 sm:gap-y-1">
           <button
             type="button"
             onClick={(event) => { event.stopPropagation(); onOpen(item); }}
             className={
-              "row-title text-left [overflow-wrap:anywhere] text-[14px] leading-snug font-medium text-ink-950 transition-colors group-hover:text-accent " +
+              "row-title line-clamp-2 text-left [overflow-wrap:anywhere] text-[14px] leading-snug font-medium text-ink-950 transition-colors group-hover:text-accent sm:line-clamp-none " +
               (aiRejected ? "line-through decoration-ink-300 text-ink-500" : "")
             }
           >
             {item.title}
           </button>
-          <span className="flex flex-wrap items-center gap-1 sm:contents">
+          <span className="row-badges flex flex-wrap items-center gap-1 sm:contents">
             <KindBadge kind={item.kind} category={item.category} inline />
             {showPrice && <PriceBadge item={item} inline />}
             {showPrice && <ObtainBadge obtain={item.obtain} inline />}
+            {matched.length > 0 && (
+              <span className="rounded bg-code-subtle px-1.5 py-0.5 text-[11px] font-medium text-code">
+                {t("命中：")}{matched.join("/")}
+              </span>
+            )}
+            {(item.dupCount ?? 1) > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onToggleRelated?.(item.id);
+                }}
+                title={t("同一福利被多个源报道，点击看全部来源")}
+                className="inline-flex items-center gap-1 rounded bg-brand-subtle px-1.5 py-0.5 text-[11px] font-medium text-accent transition-colors hover:bg-brand-border/50"
+              >
+                <Layers size={11} aria-hidden="true" />
+                {expanded ? t("收起") : t("{n} 个来源", { n: item.dupCount ?? 1 })}
+              </button>
+            )}
+            {item.blockedBy && (
+              <span className="rounded bg-alert-subtle px-1.5 py-0.5 text-[11px] text-alert">
+                {t("屏蔽：")}{item.blockedBy}
+              </span>
+            )}
           </span>
-          {matched.length > 0 && (
-            <span className="rounded bg-code-subtle px-1.5 py-0.5 text-[11px] font-medium text-code">
-              {t("命中：")}{matched.join("/")}
-            </span>
-          )}
-          {(item.dupCount ?? 1) > 1 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onToggleRelated?.(item.id);
-              }}
-              title={t("同一福利被多个源报道，点击看全部来源")}
-              className="inline-flex items-center gap-1 rounded bg-brand-subtle px-1.5 py-0.5 text-[11px] font-medium text-accent transition-colors hover:bg-brand-border/50"
-            >
-              <Layers size={11} aria-hidden="true" />
-              {expanded ? t("收起") : t("{n} 个来源", { n: item.dupCount ?? 1 })}
-            </button>
-          )}
-          {item.blockedBy && (
-            <span className="rounded bg-alert-subtle px-1.5 py-0.5 text-[11px] text-alert">
-              {t("屏蔽：")}{item.blockedBy}
-            </span>
-          )}
         </div>
 
-        <div className="row-meta mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-500">
-          <span className="max-w-[45%] truncate font-medium text-ink-700">{name}</span>
+        <div className="row-meta mt-0.5 flex min-w-0 items-center gap-x-1 text-[12px] text-ink-500 sm:mt-1 sm:flex-wrap sm:gap-x-1.5 sm:gap-y-0.5">
+          <span className="min-w-0 truncate font-medium text-ink-700 sm:max-w-[45%]">{name}</span>
           {showCategory && (
             <>
               <MetaSep />
-              <span className="max-w-[40%] truncate">{categoryLabel}</span>
+              <span className="min-w-0 shrink truncate sm:max-w-[40%]">{categoryLabel}</span>
             </>
           )}
           {exp && (
@@ -331,15 +333,15 @@ export function CompactRow({
 
       {/* 右端：兑换码 & 快捷操作 & 相对时间 */}
       <div
-        className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-1 sm:w-auto sm:flex-nowrap sm:shrink-0"
+        className="row-end col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-1 sm:w-auto sm:flex-nowrap sm:shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+        <div className={(codes.length > 0 ? "flex" : "hidden sm:flex") + " row-codes min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap"}>
           {codes.slice(0, 2).map((code) => (
             <CodeChip key={code} code={code} onCopy={onCopyCode} />
           ))}
         </div>
-        <div className="row-actions ml-auto flex shrink-0 items-center gap-0.5 sm:ml-1">
+        <div className="row-actions ml-auto flex shrink-0 items-center gap-0 sm:ml-1 sm:gap-0.5">
           <span className="flex items-center gap-0.5 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:focus-within:opacity-100">
           {canLike && (
             <button

@@ -173,3 +173,7 @@ export function resolveNavigationRoute(input: {
 
   return null;
 }
+
+export function formatBreadcrumb(parent: string, child: string): [string] | [string, string] {
+  return !child || child === parent ? [parent] : [parent, child];
+}
