@@ -209,6 +209,13 @@ try {
   console.warn(`[warm] 聚类缓存预热失败，首个请求会自行构建：${err instanceof Error ? err.message : String(err)}`);
 }
 
+// 同一 db 连接预热默认列表代表集（radar_list_reps）：避免容器重启后第一个匿名首页请求现场物化数万行窗口去重。
+try {
+  await app.request("http://127.0.0.1/api/items?limit=20");
+} catch (err) {
+  console.warn(`[warm] 列表代表集预热失败，首个请求会自行构建：${err instanceof Error ? err.message : String(err)}`);
+}
+
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`[radar] listening on http://${config.host}:${info.port}`);
 });

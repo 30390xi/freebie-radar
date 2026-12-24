@@ -224,6 +224,11 @@ export function registerItemsRoutes(app: Hono) {
     const clause = feedOuterWhere(where, merge);
     const listParams: SqlValue[] = merge ? [] : params;
     const order = SORTS[effectiveSort] ?? SORTS.newest;
+    // SQLite 3.54 对 status='active' + id IN (radar_list_reps) 会误选单列 idx_items_status，把数万行代表全捞回表再 TEMP B-TREE 排序（实测 0.4–2s）；
+    // 仅在默认 newest 排序且外层已限定 status='active' AND deleted_at IS NULL（满足部分索引谓词）时钉 idx_items_active_time，顺索引扫到 LIMIT 即停。
+    const outerTable = merge && effectiveSort === 'newest' && clause.startsWith("WHERE status = 'active' AND deleted_at IS NULL")
+      ? 'items INDEXED BY idx_items_active_time'
+      : 'items';
     const rawTotal = merge
       ? get<{ n: number }>("SELECT COUNT(*) AS n FROM radar_list_reps")?.n ?? 0
       : get<{ n: number }>(`SELECT COUNT(*) AS n FROM items ${clause}`, ...listParams)?.n ?? 0;
@@ -280,7 +285,7 @@ export function registerItemsRoutes(app: Hono) {
 
 const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
     const candidates = all<ItemRow>(
-      `SELECT ${FEED_COLUMNS} FROM items ${clause} ORDER BY ${order} LIMIT ?`,
+      `SELECT ${FEED_COLUMNS} FROM ${outerTable} ${clause} ORDER BY ${order} LIMIT ?`,
       ...listParams,
       fetchLimit,
     );
