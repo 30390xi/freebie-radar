@@ -33,6 +33,7 @@ export default defineConfig({
         items: [
           { text: "部署与运维", link: "/deploy" },
           { text: "交给 AI 一键部署", link: "/ai-deploy" },
+          { text: "无 VPS 部署（Hub / 静态模式）", link: "/deploy-no-vps" },
           { text: "公网部署与安全边界", link: "/security" },
           { text: "公开站：登录与个人隔离", link: "/accounts" },
           { text: "发版与更新日志", link: "/release" },

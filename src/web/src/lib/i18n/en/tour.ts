@@ -63,7 +63,7 @@ export const EN_TOUR: Record<string, string> = {
   "启用数据源并跑首轮采集": "Enable sources and run the first collect",
   "勾选常用采集源后点立即采集，确认列表有新鲜条目。": "Turn on sources you want and run a collection to populate the feed.",
   "前往数据源运维": "Open source ops",
-  "配置 AI（可选）": "Configure AI (optional)",
+  "配置 AI": "Configure AI",
   "不配也能跑：纯规则模式同样完成采集、去重与基础筛选。": "Works without AI too: rule-only mode handles collection, dedup, and basic filtering.",
   "前往 AI 设置": "Open AI settings",
   "配置推送方式": "Configure delivery",

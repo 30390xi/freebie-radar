@@ -1,0 +1,143 @@
+# Static Radar (无 VPS 轻量静态生成模式)
+#
+# 安全红线：
+# 1. 默认仅启用 workflow_dispatch（手动触发），绝不在主仓库自动定时运行、commit 数据或发布 Pages。
+# 2. Fork 用户如需定时运行：
+#    - 在 Fork 仓库 Settings -> Secrets and variables -> Actions -> Variables 新增：
+#      ENABLE_STATIC_RADAR = true
+#    - 取消下方 schedule 注释（按需调整 cron 频率）。
+# 3. Fork 用户如需自动发布到 gh-pages 分支（可选）：
+#    - 在 Variables 新增 ENABLE_STATIC_RADAR_PAGES = true
+#    - 将下方 permissions.contents 改为 write（或开启 Workflow read/write 权限），
+#      并在 Settings -> Pages 选择 gh-pages 分支作为发布源。
+# 4. 如需 BYOK AI 语义复核（可选），在 Secrets 配置：
+#    AI_BASE_URL / AI_MODEL / AI_API_KEY（可另配 AI_PROTOCOL）；留空则纯规则模式运行。
+
+name: Static Radar
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "最大输出条数 (1-200)"
+        required: false
+        default: "50"
+      dry_run:
+        description: "仅演练输出摘要，不上传/发布产物"
+        type: boolean
+        required: false
+        default: false
+  # Fork 用户在设置 ENABLE_STATIC_RADAR=true 后，可取消下方注释开启定时生成：
+  # schedule:
+  #   - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-radar
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: Generate Static Feed
+    # 双重开关：必须显式开启仓库变量，且禁止在主仓库自动消耗 Actions 配额或写出数据
+    if: >-
+      vars.ENABLE_STATIC_RADAR == 'true' &&
+      github.repository != 'ZiChuanLan/freebie-radar'
+    runs-on: ubuntu-latest
+    outputs:
+      feed_count: ${{ steps.run.outputs.feed_count }}
+      generated_at: ${{ steps.run.outputs.generated_at }}
+      output_dir: ${{ steps.run.outputs.output_dir }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore dedup state cache
+        uses: actions/cache@v4
+        with:
+          path: .static-radar-state
+          key: static-radar-state-${{ github.run_id }}
+          restore-keys: |
+            static-radar-state-
+
+      - name: Run static-run
+        id: run
+        env:
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_PROTOCOL: ${{ secrets.AI_PROTOCOL }}
+          STATIC_SITE_URL: ${{ vars.STATIC_SITE_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+          INPUT_LIMIT: ${{ inputs.limit || '50' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          LIMIT="${INPUT_LIMIT:-50}"
+          OUT_DIR="dist-static"
+          ARGS=(--out "$OUT_DIR" --state ".static-radar-state/state.json" --limit "$LIMIT")
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          pnpm static-run "${ARGS[@]}"
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            echo "feed_count=0" >> "$GITHUB_OUTPUT"
+            echo "generated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+            echo "output_dir=" >> "$GITHUB_OUTPUT"
+          else
+            COUNT="$(node -e "const d=require('./${OUT_DIR}/feed.json'); console.log(d.count);")"
+            GEN_AT="$(node -e "const d=require('./${OUT_DIR}/feed.json'); console.log(d.generatedAt);")"
+            echo "feed_count=${COUNT}" >> "$GITHUB_OUTPUT"
+            echo "generated_at=${GEN_AT}" >> "$GITHUB_OUTPUT"
+            echo "output_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload static feed artifact
+        if: inputs.dry_run != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-radar-feed
+          path: |
+            dist-static/feed.json
+            dist-static/rss.xml
+          retention-days: 7
+
+      - name: Publish to gh-pages (opt-in)
+        # 默认不启用；Fork 开启 ENABLE_STATIC_RADAR_PAGES=true 且授予 contents: write 后才会推送 gh-pages
+        if: >-
+          vars.ENABLE_STATIC_RADAR_PAGES == 'true' &&
+          github.repository != 'ZiChuanLan/freebie-radar' &&
+          inputs.dry_run != true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TMP_DIR="$(mktemp -d)"
+          cp dist-static/feed.json dist-static/rss.xml "$TMP_DIR/"
+          git fetch origin gh-pages:gh-pages 2>/dev/null || true
+          if git show-ref --verify --quiet refs/heads/gh-pages; then
+            git checkout gh-pages
+          else
+            git checkout --orphan gh-pages
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp "$TMP_DIR/feed.json" "$TMP_DIR/rss.xml" .
+          git add feed.json rss.xml
+          if git diff --cached --quiet; then
+            echo "No feed changes to publish."
+          else
+            git commit -m "chore(static-radar): update feed.json and rss.xml"
+            git push origin gh-pages
+          fi
+          rm -rf "$TMP_DIR"

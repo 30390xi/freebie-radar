@@ -13,6 +13,7 @@
     "start": "tsx src/server/index.ts",
     "migrate": "tsx src/server/migrate.ts",
     "collect": "tsx src/server/cli.ts collect",
+    "static-run": "tsx src/server/static-run.ts",
     "daily": "tsx src/server/cli.ts daily",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",

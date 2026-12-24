@@ -100,7 +100,7 @@ export function checklistSteps(role: ChecklistRole): ChecklistStep[] {
     },
     {
       id: "ai",
-      title: t("配置 AI（可选）"),
+      title: t("配置 AI"),
       hint: t("不配也能跑：纯规则模式同样完成采集、去重与基础筛选。"),
       optional: true,
       actions: [{ label: t("前往 AI 设置"), target: "ai" }],
