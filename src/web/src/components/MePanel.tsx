@@ -191,7 +191,7 @@ export function MePanel({
           <button
             type="button"
             onClick={onLogin}
-            className="rounded-lg bg-solid px-4 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover"
+            className="inline-flex min-h-[44px] items-center rounded-lg bg-solid px-4 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0"
           >
             {t("登录")}
           </button>
@@ -200,7 +200,7 @@ export function MePanel({
           <button
             type="button"
             onClick={onOpenSiteSettings}
-            className="rounded-lg bg-solid px-4 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover"
+            className="inline-flex min-h-[44px] items-center rounded-lg bg-solid px-4 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0"
           >
             {t("前往站点设置")}
           </button>
@@ -208,7 +208,7 @@ export function MePanel({
         <button
           type="button"
           onClick={onOpenFeed}
-          className="rounded-lg border border-ink-200 bg-surface px-4 py-2 text-[13px] font-medium text-ink-700 hover:bg-ink-100"
+          className="inline-flex min-h-[44px] items-center rounded-lg border border-ink-200 bg-surface px-4 py-2 text-[13px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0"
         >
           {t("回到资源流")}
         </button>

@@ -19,10 +19,27 @@ import { KIND_LABEL, KIND_ORDER, OBTAIN_HINT, categoriesForPreset, categoryLabel
 import { inheritedFilterLabels } from "../lib/feedQuery.ts";
 import { sourceName } from "../lib/sourceNames.ts";
 import type { FeedController } from "../hooks/useFeedController.ts";
+import { SetupChecklist, resolveChecklistRole, type ChecklistTarget } from "./SetupChecklist.tsx";
 
 /** 资源流工作区：频道栏、工具栏、筛选条、列表与空态。 */
 export function FeedWorkspace({ controller }: { controller: FeedController }) {
-  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, presets, guestHidden, setWelcomeOpen, firstVisitNotice, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, closeWelcome, source, setSourceDrawerOpen, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
+  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, me, adminReady, handleTab, handleMeSection, presets, guestHidden, setWelcomeOpen, firstVisitNotice, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, closeWelcome, search, setSearch, setDebounced, source, setSourceDrawerOpen, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
+  const checklistRole = bootData ? resolveChecklistRole({ siteMode: bootData.siteMode, adminReady, isAdmin: Boolean(bootData.isAdmin) }) : "reader";
+  const handleChecklistAction = (target: ChecklistTarget) => {
+    if (target === "channels") {
+      channelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      channelRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+      return;
+    }
+    if (target === "feed") {
+      feedListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (target === "me-push") { handleMeSection("push"); handleTab("me"); return; }
+    if (target === "me-rss") { handleMeSection("rss"); handleTab("me"); return; }
+    if (target === "me-bot") { handleMeSection("bot"); handleTab("me"); return; }
+    handleTab(target, {}, "site");
+  };
   return (
     <>
           {tab === "feed" && (
@@ -409,6 +426,7 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                 />
 
               </div>
+              {bootData && bootData.onboarding?.enabled !== false && <SetupChecklist role={checklistRole} onAction={handleChecklistAction} />}
               {activeFilterCount > 0 && !mobileFilterBar && <div className="flex items-center justify-between gap-3 border-b border-ink-100 bg-brand-subtle/40 px-3.5 py-2 text-[12px] sm:hidden">
                 <button type="button" onClick={() => setMobileFilterBar(true)} className="min-w-0 truncate text-ink-700">{t("已筛选 {n} 项", { n: activeFilterCount })}{source ? ` · ${sourceName(source)}` : ""}{categories.length ? ` · ${categories.map((cat) => t(categoryLabelForPreset(cat, preset, channels))).join("、")}` : ""} · {t("查看条件")}</button>
                 <button type="button" onClick={resetFilters} className="shrink-0 font-medium text-accent">{t("清除")}</button>
@@ -531,12 +549,18 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                   </p>
                   {/* 合规说明：当前频道里有对游客隐藏的分类（默认 pan/course），不再硬编码 preset==="pan" */}
                   {guestMode && guestHidden.length > 0 && categoriesForPreset(preset, channels).some((cat) => guestHidden.includes(cat)) && <p className="max-w-md text-[12px] leading-relaxed text-ink-500">{t("网盘与网课条目的可见范围由站点访问策略决定；第三方分享请核对来源与版权。")}</p>}
-                  <div className="flex gap-2">
-                    {activeFilterCount > 0 && <button type="button" onClick={resetFilters} className="rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100">{t("清除当前条件")}</button>}
-                    {preset === "hidden" && guestMode && guest.hidden.length > 0 && closedResolved && (
-                      <button type="button" onClick={pruneClosed} className="rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100">{t("清理失效记录")}</button>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {search.trim() && (
+                      <button type="button" onClick={() => { setSearch(""); setDebounced(""); }} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0">{t("清除搜索词")}</button>
                     )}
-                    <button type="button" onClick={() => { resetFilters(); setPreset("all"); }} className="rounded-md bg-solid px-4 py-2 text-[12px] font-medium text-on-solid hover:bg-solid-hover">{t("浏览全部收录")}</button>
+                    {search.trim() && (
+                      <button type="button" onClick={() => handleTab("search")} className="inline-flex min-h-[44px] items-center rounded-md border border-brand-border bg-brand-subtle px-4 py-2 text-[12px] font-medium text-accent hover:bg-ink-100 sm:min-h-0">{t("去外部检索")}</button>
+                    )}
+                    {activeFilterCount > 0 && <button type="button" onClick={resetFilters} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0">{t("清除当前条件")}</button>}
+                    {preset === "hidden" && guestMode && guest.hidden.length > 0 && closedResolved && (
+                      <button type="button" onClick={pruneClosed} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0">{t("清理失效记录")}</button>
+                    )}
+                    <button type="button" onClick={() => { resetFilters(); setPreset("all"); }} className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-4 py-2 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0">{t("浏览全部收录")}</button>
                   </div>
                 </div>
               )}

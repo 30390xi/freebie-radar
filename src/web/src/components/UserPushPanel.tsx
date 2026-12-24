@@ -778,7 +778,42 @@ export function UserPushPanel({ boot, onOpenPushRules, onOpenRules }: { boot: Bo
           </div>
         </div>
         <div className="max-h-[360px] divide-y divide-ink-100 overflow-auto">
-          {logs.length === 0 && <div className="px-5 py-8 text-center text-[12px] text-ink-500">{logsLoading ? t("正在加载记录…") : t("暂无推送记录")}</div>}
+          {logs.length === 0 && (
+            <div className="space-y-2.5 px-5 py-8 text-center text-[12px] text-ink-500">
+              <p>{logsLoading ? t("正在加载记录…") : t("暂无推送记录")}</p>
+              {!logsLoading && (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {!ready ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        credentialsRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+                        credentialsRef.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+                      }}
+                      className="inline-flex min-h-[44px] items-center rounded-md border border-brand-border bg-brand-subtle px-3 text-[12px] font-medium text-accent hover:bg-ink-100 sm:min-h-0 sm:py-1.5"
+                    >
+                      {t("去配置凭据")}
+                    </button>
+                  ) : !cfg.enabled ? (
+                    <button
+                      type="button"
+                      onClick={() => enableRef.current?.focus()}
+                      className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-3 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0 sm:py-1.5"
+                    >
+                      {t("开启推送")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void loadLogs()}
+                    className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5"
+                  >
+                    {t("刷新")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {logs.map((l) => (
             <div key={l.id} className="px-5 py-2.5">
               <div className="flex flex-wrap items-center gap-2 text-[12px]">

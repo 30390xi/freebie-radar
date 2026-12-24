@@ -160,8 +160,21 @@ export function RulesPanel({
             </div>
           ))}
           {!subscriptions.length && (
-            <div className="p-6 text-center text-[12px] text-ink-500">
-              {t("还没有关注词，加个「epic」或「会员」试试")}
+            <div className="space-y-2.5 p-6 text-center text-[12px] text-ink-500">
+              <p>{t("还没有关注词，加个「epic」或「会员」试试")}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {["epic", "会员", "Claude"].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runSingle(() => onAddSub(sample))}
+                    className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:border-brand-border hover:bg-brand-subtle hover:text-accent disabled:opacity-50 sm:min-h-0 sm:py-1"
+                  >
+                    + {t(sample)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -335,8 +348,19 @@ export function RulesPanel({
             </div>
           ))}
           {!rules.length && (
-            <div className="p-6 text-center text-[12px] text-ink-500">
-              {t("还没有屏蔽词，可手动添加或点右上角导入常见噪音屏蔽词")}
+            <div className="space-y-2.5 p-6 text-center text-[12px] text-ink-500">
+              <p>{t("还没有屏蔽词，可手动添加或点右上角导入常见噪音屏蔽词")}</p>
+              {presets.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runSingle(() => onImportPresets())}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-brand-border bg-brand-subtle px-3 text-[12px] font-medium text-accent hover:bg-ink-200/70 disabled:opacity-50 sm:min-h-0 sm:py-1.5"
+                >
+                  <Sparkles size={12} aria-hidden="true" />
+                  {t("导入常见噪音屏蔽词（{n} 条）", { n: presets.length })}
+                </button>
+              )}
             </div>
           )}
         </div>

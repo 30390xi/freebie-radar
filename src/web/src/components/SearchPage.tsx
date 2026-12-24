@@ -37,9 +37,13 @@ function pushRecent(word: string): string[] {
 export function SearchPage({
   initialQuery,
   initialSources,
+  onBackToFeed,
+  onOpenOps,
 }: {
   initialQuery: string;
   initialSources: string[];
+  onBackToFeed?: () => void;
+  onOpenOps?: () => void;
 }) {
   const [input, setInput] = useState(initialQuery);
   const [submitted, setSubmitted] = useState(initialQuery.trim());
@@ -223,18 +227,59 @@ export function SearchPage({
               ))}
             </div>
           ) : null}
-          <p className="panel px-4 py-6 text-center text-[12px] text-ink-400">
-            {enabled.length ? t("输入关键词，并发查询上面这些来源。") : t("还没有启用任何外部源 —— 到「管理区 → 数据源运维 → 外部检索源」里启用一个。")}
-          </p>
+          <div className="panel space-y-3 px-4 py-6 text-center text-[12px] text-ink-500">
+            <p>
+              {enabled.length ? t("输入关键词，并发查询上面这些来源。") : t("还没有启用任何外部源 —— 到「管理区 → 数据源运维 → 外部检索源」里启用一个。")}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {!enabled.length && onOpenOps && (
+                <button type="button" onClick={onOpenOps} className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-3.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0 sm:py-1.5">
+                  {t("前往数据源运维")}
+                </button>
+              )}
+              {onBackToFeed && (
+                <button type="button" onClick={onBackToFeed} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+                  {t("回到资源流")}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       ) : null}
 
       {finished && total === 0 && statuses.length > 0 ? (
-        <p className="py-4 text-center text-[12px] text-ink-400">{t("这些源都没有找到这个关键词")}</p>
+        <div className="panel space-y-3 px-4 py-6 text-center text-[12px] text-ink-500">
+          <p>{t("这些源都没有找到这个关键词")}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={() => submit(submitted, sources, true)} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+              {t("重新查询")}
+            </button>
+            <button type="button" onClick={() => { setInput(""); setSubmitted(""); setSources([]); history.replaceState(null, "", searchUrl(location.pathname, location.search, "", [])); inputRef.current?.focus(); }} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+              {t("清空关键词")}
+            </button>
+            {onBackToFeed && (
+              <button type="button" onClick={onBackToFeed} className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-3.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0 sm:py-1.5">
+                {t("回到资源流")}
+              </button>
+            )}
+          </div>
+        </div>
       ) : null}
 
       {finished && statuses.length === 0 ? (
-        <p className="py-4 text-center text-[12px] text-alert">{error || t("外部检索没有可用来源")}</p>
+        <div className="panel space-y-3 px-4 py-6 text-center text-[12px] text-alert">
+          <p>{error || t("外部检索没有可用来源")}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={() => submit(submitted, sources, true)} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+              {t("重试")}
+            </button>
+            {onBackToFeed && (
+              <button type="button" onClick={onBackToFeed} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+                {t("回到资源流")}
+              </button>
+            )}
+          </div>
+        </div>
       ) : null}
 
       {done && done.existing > 0 ? (

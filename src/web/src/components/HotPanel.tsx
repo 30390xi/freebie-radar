@@ -168,7 +168,19 @@ export function HotPanel({
               </span>
             </div>
             {words.length === 0 ? (
-              <div className="py-10 text-center text-[12px] text-ink-500">{t("这个窗口还没有足够的数据")}</div>
+              <div className="space-y-2.5 py-10 text-center text-[12px] text-ink-500">
+                <p>{t("这个窗口还没有足够的数据")}</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {hours < 72 && (
+                    <button type="button" onClick={() => onHours(72)} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+                      {t("扩大到 72 小时")}
+                    </button>
+                  )}
+                  <button type="button" onClick={onReload} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5">
+                    {t("刷新")}
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {words.map((w) => {

@@ -1,11 +1,10 @@
 import { Dialog } from "./Dialog.tsx";
-import { BookOpen, Globe2, Send, ShieldCheck, X } from "lucide-react";
+import { BookOpen, Compass, X } from "lucide-react";
 import type { Bootstrap } from "../lib/session.ts";
 import { t } from "../lib/i18n.ts";
 
 /**
- * 完整站点说明由用户主动打开，首次入站使用不阻断浏览的公告。
- * 内容由后台可编辑，这里的引导卡片按站点形态动态决定显示哪几条。
+ * 精简站点说明弹窗：不主动堆砌长篇卡片，按需查看摘要并保留聚光灯导览「再看一次」入口。
  */
 export function WelcomeModal({
   boot,
@@ -17,78 +16,64 @@ export function WelcomeModal({
   onLogin: () => void;
 }) {
   const ob = boot.onboarding;
-  const isPublic = boot.siteMode === "public";
-  const cards = [
-    isPublic && {
-      icon: ShieldCheck,
-      title: t("不登录也不会互相影响"),
-      body: t("不想看、收藏、已读、快捷屏蔽都只存在你自己的浏览器里；登录后才跨设备同步。"),
-    },
-    boot.loginEnabled && {
-      icon: Send,
-      title: t("绑定自己的 Telegram Bot"),
-      body: t("登录后可填自己的 Bot Token 与 Chat ID，按个人规则收推送，不会打扰别人。"),
-    },
-    {
-      icon: Globe2,
-      title: t("支持 RSS 订阅"),
-      body: t("顶栏「RSS」按钮能生成公开订阅链接；登录后还有带个人屏蔽规则的专属链接。"),
-    },
-  ].filter(Boolean) as { icon: typeof ShieldCheck; title: string; body: string }[];
+  const replayTour = () => {
+    onClose();
+    window.dispatchEvent(new Event("radar-start-tour"));
+  };
 
   return (
     <Dialog label={t(ob.title)} onClose={onClose}>
-      <div className="sheet-enter panel w-full max-w-[520px] overflow-hidden">
+      <div className="sheet-enter panel w-full max-w-[440px] overflow-hidden">
         <div className="flex items-start justify-between gap-3 border-b border-ink-100 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <BookOpen size={15} className="text-accent" />
-            <h2 className="text-[17px] font-semibold text-ink-950">{t(ob.title)}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <BookOpen size={15} className="shrink-0 text-accent" aria-hidden="true" />
+            <h2 className="truncate text-[17px] font-semibold text-ink-950">{t(ob.title)}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-900"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-900 sm:min-h-0 sm:min-w-0 sm:p-1"
             title={t("关闭")}
+            aria-label={t("关闭")}
           >
-            <X size={14} />
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="max-h-[62vh] space-y-3 overflow-auto px-5 py-4">
+        <div className="max-h-[45vh] space-y-2.5 overflow-auto px-5 py-4">
           <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-ink-700">{t(ob.content)}</p>
-
-          {ob.showGuideCards && (
-            <div className="space-y-2 pt-1">
-              {cards.map((c) => (
-                <div key={c.title} className="flex items-start gap-2.5 border-t border-ink-100 py-3">
-                  <c.icon size={14} className="mt-0.5 shrink-0 text-accent" />
-                  <div>
-                    <div className="text-[12px] font-medium text-ink-900">{c.title}</div>
-                    <div className="mt-0.5 text-[12px] leading-relaxed text-ink-500">{c.body}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <p className="text-[12px] leading-relaxed text-ink-500">
+            {t("常用引导已收拢为页面顶部的可折叠上手清单；需要分步指引可点下方「再看一次」。")}
+          </p>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-ink-100 px-5 py-3">
-          {boot.loginEnabled && !boot.user && (
-            <button
-              type="button"
-              onClick={onLogin}
-              className="rounded-lg border border-ink-200 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
-            >
-              {t("先登录")}
-            </button>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-5 py-3">
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg bg-solid px-3.5 py-1.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover"
+            onClick={replayTour}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5"
           >
-            {t("开始使用")}
+            <Compass size={13} aria-hidden="true" />
+            {t("再看一次")}
           </button>
+          <div className="flex items-center gap-2">
+            {boot.loginEnabled && !boot.user && (
+              <button
+                type="button"
+                onClick={onLogin}
+                className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5"
+              >
+                {t("先登录")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-3.5 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0 sm:py-1.5"
+            >
+              {t("开始使用")}
+            </button>
+          </div>
         </div>
       </div>
     </Dialog>

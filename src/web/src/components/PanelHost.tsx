@@ -20,6 +20,8 @@ export function PanelHost({ controller }: { controller: FeedController }) {
               key={`${searchSeed.q}|${searchSeed.sources.join(",")}`}
               initialQuery={searchSeed.q}
               initialSources={searchSeed.sources}
+              onBackToFeed={() => handleTab("feed")}
+              onOpenOps={adminReady ? () => handleTab("ops") : undefined}
             />
           )}
           {isHighlightTab(tab) && (
@@ -98,6 +100,7 @@ export function PanelHost({ controller }: { controller: FeedController }) {
               onPickDate={setPickedDate}
               canAdmin={adminReady}
               canLike={canLike}
+              onBackToFeed={() => handleTab("feed")}
               onRunDaily={async () => {
                 notify(t("正在生成今日精选…"));
                 const res = await fetch("/api/digests/run", { method: "POST" });

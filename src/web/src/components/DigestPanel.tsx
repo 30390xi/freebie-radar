@@ -18,6 +18,7 @@ export function DigestPanel({
   onOpen,
   onQuickBlock,
   onCopyCode,
+  onBackToFeed,
 }: {
   digests: { date: string; created_at: string; pushed_at: string | null; kind: string; count: number }[];
   detail: {
@@ -37,6 +38,7 @@ export function DigestPanel({
   onOpen: (item: Item) => void;
   onQuickBlock: (item: Item) => void;
   onCopyCode: (code: string) => void;
+  onBackToFeed?: () => void;
 }) {
   const [running, setRunning] = useState(false);
   const [weeklyRunning, setWeeklyRunning] = useState(false);
@@ -108,11 +110,42 @@ export function DigestPanel({
 
       {!digests.length && (
         <div className="panel flex flex-col items-center gap-3 px-6 py-16 text-center">
-          <Sparkles size={26} className="text-ink-400" />
+          <Sparkles size={26} className="text-ink-400" aria-hidden="true" />
           <div className="text-[14px] font-medium text-ink-900">{t("还没有日报记录")}</div>
           <p className="max-w-md text-[13px] leading-relaxed text-ink-500">
-            {t("点右上角「立即生成今日精选」，会按照你在「推送规则」里设好的价格、分类与 AI 条件生成今日精选并自动记录。")}
+            {canAdmin
+              ? t("点下方按钮生成今日精选，会按照你在「推送规则」里设好的价格、分类与 AI 条件汇总。")
+              : t("站长尚未生成每日精选，可先回到资源流浏览最新收录。")}
           </p>
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            {canAdmin && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={async () => {
+                  setRunning(true);
+                  try {
+                    await onRunDaily();
+                  } finally {
+                    setRunning(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md bg-solid px-4 text-[12px] font-medium text-on-solid hover:bg-solid-hover disabled:opacity-50 sm:min-h-0 sm:py-2"
+              >
+                {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+                {t("立即生成今日精选")}
+              </button>
+            )}
+            {onBackToFeed && (
+              <button
+                type="button"
+                onClick={onBackToFeed}
+                className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 bg-surface px-4 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-2"
+              >
+                {t("浏览全部收录")}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
