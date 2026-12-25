@@ -1671,6 +1671,8 @@ export function applyPreferencePatch(
   body: { overrides?: unknown; resetManual?: unknown; resetAuto?: unknown; replaceAll?: unknown },
   allowDigestFallback: boolean,
 ): { ok: true; data: ReturnType<typeof serializePreferenceProfile> } | { ok: false; error: string } {
+  // 优先级：resetAuto > resetManual > overrides；同传时只执行 resetAuto，
+  // 忽略 overrides / resetManual（避免重置后立刻被同请求里的微调写回）。
   if (body.resetAuto === true) {
     resetAutoLearning(userId);
     return { ok: true, data: serializePreferenceProfile(buildPreferenceProfile(userId, Date.now(), allowDigestFallback)) };

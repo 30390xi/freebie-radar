@@ -42,7 +42,11 @@ const DAY_MS = 86_400_000;
 const WINDOW_DAYS = 60;
 /** 行为与曝光统一 30 天半衰期 */
 const HALF_LIFE_DAYS = 30;
-/** 缓存 TTL：正常请求不会每秒重扫一遍日志 */
+/**
+ * 缓存 TTL：正常请求不会每秒重扫一遍日志。
+ * 备注：resetAutoLearning 只失效当前进程的画像内存缓存，多进程部署下其他进程最长可能残留
+ * 60s 的旧画像（水位线写在 settings 表，且 dbRevision 不递增）；单进程部署无此影响。
+ */
 const CACHE_TTL_MS = 60_000;
 /** 去重后曝光条目不足这个数就认为样本太少，不做个性化（冷启动抖动） */
 export const MIN_EXPOSURE_ITEMS = 20;
@@ -736,6 +740,8 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
   const useResetCutoff = Boolean(resetAt && resetAt >= since);
   const sharedCutoff = useResetCutoff ? resetAt! : since;
   const sharedCmp = useResetCutoff ? ">" : ">=";
+  // 收藏/点赞/点开/关闭行为同样按重置水位线截断，避免重置前的旧互动继续主导重建后的画像
+  const behaviorCutoffMs = useResetCutoff ? Date.parse(resetAt!) : Number.NaN;
   const recentDigests = () =>
     all<{ item_ids: string; created_at: string }>(
       `SELECT item_ids, created_at FROM digests WHERE (kind IS NULL OR kind = 'daily') AND created_at ${sharedCmp} ? ORDER BY created_at DESC`,
@@ -765,7 +771,7 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
   // - 公开站登录用户：user_push_logs(userId, ok=1) ∪ user_exposures(userId)；
   // - 自建站登录用户 (allowDigestFallback=true)：在上述个人曝光基础上并入全站 digests / push_log / user_exposures(0)。
   const logs = isSelfhost(userId)
-    ? [...recentDigests(), ...recentGlobalPushLogs(), ...recentUserExposures(SELFHOST_USER_ID)]
+    ? [...recentDigests(), ...recentGlobalPushLogs(), ...recentUserExposures(SELFHOST_USER_ID, true)]
     : [
         ...recentUserPushLogs(userId),
         ...recentUserExposures(userId),
@@ -819,7 +825,7 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
     let totalActivity = 0;
     if (exposureCount > 0) {
       const coldIds = exposures.map((e) => e.itemId);
-      const coldBehaviors = loadBehaviorEvidence(userId, coldIds, now, isSelfhost(userId) || allowDigestFallback);
+      const coldBehaviors = loadBehaviorEvidence(userId, coldIds, now, isSelfhost(userId) || allowDigestFallback, behaviorCutoffMs);
       for (const exposure of exposures) {
         const ev = coldBehaviors.get(exposure.itemId);
         if (ev) totalActivity += ev.pos + ev.neg;
@@ -829,7 +835,7 @@ function computePreferenceProfile(userId: number, now: number, allowDigestFallba
   }
 
   const ids = exposures.map((e) => e.itemId);
-  const behaviors = loadBehaviorEvidence(userId, ids, now, isSelfhost(userId) || allowDigestFallback);
+  const behaviors = loadBehaviorEvidence(userId, ids, now, isSelfhost(userId) || allowDigestFallback, behaviorCutoffMs);
 
   const catStats = new Map<string, BucketAcc>();
   const clusterStats = new Map<string, BucketAcc>();
@@ -1118,10 +1124,14 @@ function actionTimestampOf(row: BehaviorRow): string | null {
   return null;
 }
 
-function evidenceOf(row: BehaviorRow, now: number): BehaviorEvidence {
+function evidenceOf(row: BehaviorRow, now: number, resetAtMs = Number.NaN): BehaviorEvidence {
   const weight = behaviorWeight(row);
   if (weight === 0) return { pos: 0, neg: 0, decay: 0, hasAction: false };
   const at = Date.parse(actionTimestampOf(row) ?? "");
+  // 重置后仅统计严格晚于水位线的行为；无时间戳的存量行在重置后也不再计入
+  if (Number.isFinite(resetAtMs) && (!Number.isFinite(at) || at <= resetAtMs)) {
+    return { pos: 0, neg: 0, decay: 0, hasAction: false };
+  }
   const decay = Number.isFinite(at) ? timeDecay((now - at) / DAY_MS) : 1;
   if (weight > 0) return { pos: weight * decay, neg: 0, decay, hasAction: true };
   return { pos: 0, neg: decay, decay, hasAction: true };
@@ -1132,6 +1142,7 @@ function loadBehaviorEvidence(
   ids: number[],
   now: number,
   selfhost: boolean,
+  resetAtMs = Number.NaN,
 ): Map<number, BehaviorEvidence> {
   const readItems = isSelfhost(userId) || selfhost;
   const readStates = !isSelfhost(userId);
@@ -1150,7 +1161,7 @@ function loadBehaviorEvidence(
   }
   const map = new Map<number, BehaviorEvidence>();
   for (const itemId of new Set([...itemsRows.keys(), ...stateRows.keys()])) {
-    map.set(itemId, evidenceOf(mergeBehaviorRows(itemsRows.get(itemId), stateRows.get(itemId)), now));
+    map.set(itemId, evidenceOf(mergeBehaviorRows(itemsRows.get(itemId), stateRows.get(itemId)), now, resetAtMs));
   }
   return map;
 }

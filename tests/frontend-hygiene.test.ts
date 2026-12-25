@@ -715,6 +715,53 @@ describe("推送面板组件行为（真实浏览器）", () => {
     }
   });
 
+  test("App 曝光上报（真实 Chrome）：radar:exposures-reset 原地清空 Set，在途失败批次仍能回填 pending 重试", async () => {
+    assert.ok(browser, "浏览器未启动");
+    const page = await newHarnessPage(browser);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const posts: Array<{ itemIds: number[]; source?: string; attempt: number }> = [];
+    let firstStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let secondResolved!: () => void;
+    const secondPostPromise = new Promise<void>((resolve) => {
+      secondResolved = resolve;
+    });
+    try {
+      await stubAppApi(page, {
+        items: [appItem(401), appItem(402)],
+        onExposure: async (body, attempt) => {
+          posts.push({ ...body, attempt });
+          if (attempt === 1) {
+            firstStarted();
+            await new Promise((r) => setTimeout(r, 600));
+            return { status: 500, body: { error: "temporary" } };
+          }
+          secondResolved();
+          return { status: 200, body: { ok: true, recorded: body.itemIds.length, skipped: 0 } };
+        },
+      });
+      await page.goto(appHarnessUrl);
+      await page.locator("[data-item-id]").first().waitFor({ timeout: 30_000 });
+      await firstStartedPromise;
+      // 在途请求尚未收尾时触发重置（与 PreferencesPanel 的 radar:exposures-reset 同源）：
+      // 若重置把三个 ref 换成新 Set，旧 effect 闭包的 === 检查会早退，500 批次无法回填 pending 重试。
+      await page.evaluate(() => window.dispatchEvent(new Event("radar:exposures-reset")));
+      await Promise.race([
+        secondPostPromise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("重置后在途失败批次未回填 pending 重发")), 12_000),
+        ),
+      ]);
+      assert.equal(posts.length, 2, `应只有首次失败 + 重试两次上报，实际 ${JSON.stringify(posts)}`);
+      assert.equal(posts[1]!.source, "web");
+      assert.ok(posts[1]!.itemIds.includes(401), `重试 batch 应包含原曝光条目，实际 ${JSON.stringify(posts[1])}`);
+    } finally {
+      await page.close();
+    }
+  });
+
   test("App 曝光上报（真实 Chrome）：700ms 内切后台再切回前台且不滚动，仍能补报视口曝光", async () => {
     assert.ok(browser, "浏览器未启动");
     const page = await newHarnessPage(browser);

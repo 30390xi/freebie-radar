@@ -644,12 +644,15 @@ export function useFeedController() {
     } catch {
       /* 隐私模式忽略 */
     }
-    reportedExposuresRef.current = loaded;
-    pendingExposuresRef.current = new Set();
-    inFlightExposuresRef.current = new Set();
+    // 必须原地 clear，不能替换 Set 引用：正在运行的曝光 effect 闭包持有旧引用，
+    // 一旦引用变化，其成功/失败收尾、pending 回填与卸载 flush(true) 都会因 === 检查早退。
+    reportedExposuresRef.current.clear();
+    for (const n of loaded) reportedExposuresRef.current.add(n);
+    pendingExposuresRef.current.clear();
+    inFlightExposuresRef.current.clear();
     const onExposuresReset = () => {
-      reportedExposuresRef.current = new Set();
-      pendingExposuresRef.current = new Set();
+      reportedExposuresRef.current.clear();
+      pendingExposuresRef.current.clear();
       try { sessionStorage.removeItem(exposureStorageKey); } catch { /* ignore */ }
     };
     window.addEventListener("radar:exposures-reset", onExposuresReset);

@@ -279,4 +279,67 @@ describe("移动端浮层回归（真实浏览器）", () => {
       }
     }
   });
+
+  test("测试 C：PreferencesPanel 重置自动学习需二次确认，成功后联动 radar:exposures-reset（真实浏览器）", async () => {
+    assert.ok(browser, "浏览器未启动");
+    const page = await browser.newPage({ locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.addInitScript(() => {
+      const w = window as unknown as { __exposuresResetCount: number };
+      w.__exposuresResetCount = 0;
+      window.addEventListener("radar:exposures-reset", () => {
+        w.__exposuresResetCount += 1;
+      });
+    });
+    const patches: unknown[] = [];
+    try {
+      await page.route("**/api/me/preferences", async (route) => {
+        const req = route.request();
+        if (req.method() === "PATCH") {
+          patches.push(req.postDataJSON());
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ...preferenceSnapshot(),
+              exposureCount: 0,
+              bayesianActive: false,
+              active: false,
+              reason: "cold_start",
+            }),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...preferenceSnapshot(),
+            exposureCount: 40,
+            bayesianActive: true,
+            active: true,
+            reason: "bayesian",
+          }),
+        });
+      });
+      await page.goto(`${harnessUrl}?mode=prefs`, { waitUntil: "networkidle" });
+      const resetBtn = page.getByRole("button", { name: "重置自动学习" });
+      await resetBtn.waitFor({ state: "visible", timeout: 15_000 });
+      await resetBtn.click();
+      const confirmBtn = page.getByRole("button", { name: "再次点击确认重置" });
+      await confirmBtn.waitFor({ state: "visible", timeout: 5_000 });
+      assert.deepEqual(patches, [], "仅第一次点击不得发 PATCH");
+      assert.equal(await page.evaluate(() => (window as unknown as { __exposuresResetCount: number }).__exposuresResetCount), 0);
+
+      await confirmBtn.click();
+      await page.waitForFunction(
+        () => (window as unknown as { __exposuresResetCount: number }).__exposuresResetCount === 1,
+        null,
+        { timeout: 10_000 },
+      );
+      assert.deepEqual(patches, [{ resetAuto: true }]);
+      await page.getByText("已重置自动学习记录，手动微调已保留").waitFor({ timeout: 5_000 });
+    } finally {
+      await page.close();
+    }
+  });
 });
