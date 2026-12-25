@@ -12,6 +12,7 @@ import {
   Send,
   Sparkles,
   Wand2,
+  Filter,
 } from "lucide-react";
 import { t } from "../lib/i18n.ts";
 import { useConfirm } from "./ConfirmDialog.tsx";
@@ -23,6 +24,10 @@ import {
   type WebhookChannelType,
 } from "../../../shared/webhook-templates.ts";
 import type { Bootstrap } from "../lib/session.ts";
+
+import type { ChannelConfig } from "../lib/sources.ts";
+import type { PushChannelFilter } from "../types.ts";
+import { PushChannelFilterPicker } from "./push/PushChannelFilterPicker.tsx";
 import { PageHeading } from "./PageHeading.tsx";
 
 type MePushConfig = {
@@ -93,7 +98,7 @@ function Toast2({ msg }: { msg: string | null }) {
   );
 }
 
-export function UserPushPanel({ boot, onOpenPushRules, onOpenRules }: { boot: Bootstrap; onOpenPushRules?: () => void; onOpenRules?: () => void }) {
+export function UserPushPanel({ boot, channels, onOpenPushRules, onOpenRules }: { boot: Bootstrap; channels?: ChannelConfig[]; onOpenPushRules?: () => void; onOpenRules?: () => void }) {
   const { confirm, confirmDialog } = useConfirm();
   const [payload, setPayload] = useState<MePushPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -195,6 +200,17 @@ export function UserPushPanel({ boot, onOpenPushRules, onOpenRules }: { boot: Bo
   );
 
   const s = (payload?.settings ?? {}) as Record<string, unknown>;
+  const channelFilters: PushChannelFilter[] = Array.isArray(s.channelFilters)
+    ? (s.channelFilters as unknown[]).flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const entry = item as { channel?: unknown; categories?: unknown };
+        if (typeof entry.channel !== "string" || !entry.channel.trim()) return [];
+        const categories = Array.isArray(entry.categories)
+          ? entry.categories.filter((c): c is string => typeof c === "string")
+          : [];
+        return [{ channel: entry.channel.trim(), categories }];
+      })
+    : [];
   const cfg = payload?.config;
   useEffect(() => { setTested(false); }, [cfg?.botTokenMask, cfg?.chatId, cfg?.settings.webhookUrl, cfg?.settings.webhookSecret, cfg?.settings.webhookType, cfg?.settings.webhookTemplate, cfg?.settings.deliverVia]);
 
@@ -700,6 +716,24 @@ export function UserPushPanel({ boot, onOpenPushRules, onOpenRules }: { boot: Bo
             </label>
           </div>
           </details>
+        <section className="panel space-y-3 p-5">
+          <div className="settings-section-title">
+            <Filter size={14} className="text-accent" /> {t("接收频道")}
+            <span className="ml-auto rounded-full bg-canvas-subtle px-2 py-0.5 text-[11px] font-medium text-ink-600">
+              {channelFilters.length > 0 ? t("已选 {n} 个频道", { n: channelFilters.length }) : t("不限频道")}
+            </span>
+          </div>
+          <p className="text-[12px] leading-relaxed text-ink-500">
+            {t("按首页顶部频道选择要推的内容；点进频道可只勾其中几个栏目。")}
+          </p>
+          <PushChannelFilterPicker
+            channels={channels ?? []}
+            value={channelFilters}
+            disabled={saving}
+            onSave={(next) => save({ channelFilters: next })}
+            onNotify={notify}
+          />
+        </section>
         </section>
       </div>
 

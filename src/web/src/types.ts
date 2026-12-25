@@ -207,6 +207,8 @@ export type PushSettings = {
   kinds: string[];
   routes: PushRoute[];
   categories: string[];
+  /** 按首页频道筛选：非空时按频道（可选栏目）过滤；空/未定义保持旧规则 */
+  channelFilters?: PushChannelFilter[];
   prioritizeSubscribed: boolean;
   applyToDigest: boolean;
 };
@@ -224,6 +226,9 @@ export type PushRoute = {
   instant: boolean;
   header?: string;
 };
+
+/** 推送频道过滤项：channel 是首页频道 key，categories 为空 = 该频道全部栏目 */
+export type PushChannelFilter = { channel: string; categories: string[] };
 
 export type PushPreview = {
   instant: string[];

@@ -137,6 +137,9 @@ class _LoginRequiredApi implements RadarApi {
   Future<Taxonomy> taxonomy() => inner.taxonomy();
 
   @override
+  Future<Map<String, dynamic>> fetchTaxonomyJson() => inner.fetchTaxonomyJson();
+
+  @override
   Future<ItemPage> items(FeedQuery query) => inner.items(query);
 
   @override
@@ -164,6 +167,9 @@ class _LoginRequiredApi implements RadarApi {
 
   @override
   Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch) => inner.patchMyPush(patch);
+
+  @override
+  Future<Map<String, dynamic>> pushConfigJson({Map<String, dynamic>? patch}) => inner.pushConfigJson(patch: patch);
 
   @override
   Future<PushPreview> previewMyPush({int limit = 12}) => inner.previewMyPush(limit: limit);

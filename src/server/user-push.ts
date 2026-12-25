@@ -660,6 +660,8 @@ async function dispatchForUser(user: ActiveUser, sourceId: string, fresh: FreshI
   const rules = loadUserBlockRules(user.userId, user.useGlobalBlocks);
   const subKeywords = loadUserSubscriptions(user.userId);
   const hasRoutes = s.routes?.some((r) => r.enabled);
+  // 频道过滤非空时旧路由不再截胡：matchPushRoute 返回 null 也继续走 decide（默认阈值/前缀）
+  const hasChannelFilters = Boolean(s.channelFilters?.length);
   const hidden = new Set(all<{ item_id: number }>("SELECT item_id FROM user_item_states WHERE user_id = ? AND hidden = 1", user.userId).map((r) => r.item_id));
   // 事件级快照：本事件里 N 条候选共用这一份 AI 设置，不再每条候选读一次库
   const aiSettings = getAiSettings();
@@ -680,7 +682,7 @@ async function dispatchForUser(user: ActiveUser, sourceId: string, fresh: FreshI
     if (deduper?.isDuplicate(it)) continue;
     const subHits = matchUserSubscriptions(it, subKeywords);
     const route = hasRoutes ? matchPushRoute(it, s.routes) : null;
-    if (hasRoutes && !route) continue;
+    if (hasRoutes && !route && !hasChannelFilters) continue;
     const d = decide(it, s, subHits, route, aiSettings);
     if (d.push && !quiet) {
       instant.push({ it, reason: d.reason, subHits, route });
@@ -854,6 +856,7 @@ async function deliverClaimedUserBatch(
   const aiSettings = getAiSettings();
   const subKeywords = loadUserSubscriptions(user.userId);
   const hasRoutes = s.routes?.some((r) => r.enabled);
+  const hasChannelFilters = Boolean(s.channelFilters?.length);
 
   // 二次回查：队列等待期间被关闭 / 加了屏蔽词 / AI 改判的，一律不发
   // deliveryId 一定要带上：后面收敛状态、判断「哪些被过滤掉」靠的是投递行 id，不是 item id
@@ -890,7 +893,7 @@ async function deliverClaimedUserBatch(
     if (!passesPushFilters({ ...item, sourceId: r.source_id }, s, aiSettings)) continue;
     const subHits = matchUserSubscriptions(item, subKeywords);
     const route = hasRoutes ? matchPushRoute(item, s.routes) : null;
-    if (hasRoutes && !route) continue;
+    if (hasRoutes && !route && !hasChannelFilters) continue;
     picked.push({ deliveryId: q.id, row: r, item, subHits, route, reason: q.reason ?? "攒批汇总" });
   }
   const pickedIds = new Set(picked.map((p) => p.deliveryId));
@@ -1253,6 +1256,7 @@ export function previewUserPush(userId: number, limit = 6): {
   const batch: string[] = [];
   let matched = 0;
   const hasRoutes = s.routes?.some((r) => r.enabled);
+  const hasChannelFilters = Boolean(s.channelFilters?.length);
   const hidden = new Set(all<{ item_id: number }>("SELECT item_id FROM user_item_states WHERE user_id = ? AND hidden = 1", userId).map((r) => r.item_id));
   // 事件级快照：试算预览扫一整批条目，AI 设置只读一次
   const aiSettings = getAiSettings();
@@ -1297,7 +1301,7 @@ export function previewUserPush(userId: number, limit = 6): {
       summary: r.summary,
       canonicalId: r.canonical_id,
     };
-    const reason = checkPushFilter({ ...item, sourceId: r.source_id }, s, aiSettings);
+    const reason = checkPushFilter({ ...item, sourceId: r.source_id, firstSeenAt: r.first_seen_at }, s, aiSettings);
     if (reason) {
       rejectedBy[reason] = (rejectedBy[reason] ?? 0) + 1;
       continue;
@@ -1309,7 +1313,7 @@ export function previewUserPush(userId: number, limit = 6): {
     matched += 1;
     const subHits = matchUserSubscriptions(item, subKeywords);
     const route = hasRoutes ? matchPushRoute(item, s.routes) : null;
-    if (hasRoutes && !route) { rejectedBy.route = (rejectedBy.route ?? 0) + 1; continue; }
+    if (hasRoutes && !route && !hasChannelFilters) { rejectedBy.route = (rejectedBy.route ?? 0) + 1; continue; }
     const d = decide(item, s, subHits, route, aiSettings);
     const batchable = s.batchIntervalMin > 0 && canEnterBatch(item, s, d, aiSettings);
     if (!d.push && !batchable) {

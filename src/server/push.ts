@@ -14,6 +14,10 @@ import type { FreshItem } from "./collectors/index.ts";
 import { CATEGORY_SET, KIND_ORDER, OBTAIN_SET } from "../shared/taxonomy.ts";
 import { MAX_WEBHOOK_TEMPLATE_LENGTH, isWebhookChannelType, type WebhookChannelType } from "../shared/webhook-templates.ts";
 import { broadcastGlobalPush, toPushItemPayload } from "./push-ws.ts";
+import { getChannels } from "./channels.ts";
+import { matchesPushChannelFilters, type PushChannelFilter } from "./push-channel-filter.ts";
+
+export type { PushChannelFilter } from "./push-channel-filter.ts";
 
 /* ------------------------------------------------------------------ *
  * 推送设置（存在 settings 表，网页可改，无需重启）
@@ -125,6 +129,8 @@ export type PushSettings = {
   kinds: string[];
   /** 多频道推送路由：非空且有启用路由时，按路由各自条件分流匹配 */
   routes: PushRoute[];
+  /** 按首页频道筛选：非空时按频道（可选栏目）过滤，空/未定义保持旧规则行为 */
+  channelFilters?: PushChannelFilter[];
   /** 允许推送的分类白名单；空数组表示全部允许 */
   categories: string[];
   /** 命中「我的订阅」关键词时优先走即时推送 */
@@ -172,6 +178,7 @@ export const DEFAULT_SETTINGS: PushSettings = {
   obtainModes: ["free"],
   kinds: ["freebie"],
   routes: [],
+  channelFilters: [],
   categories: [],
   prioritizeSubscribed: true,
   applyToDigest: true,
@@ -245,6 +252,31 @@ function normalizeSourceIds(v: unknown): string[] {
   return [...new Set(v.filter((x): x is string => typeof x === "string").map((s) => s.trim().slice(0, 100)).filter(Boolean))].slice(0, 200);
 }
 
+const CHANNEL_FILTER_KEY = /^[a-z0-9][a-z0-9-]{0,23}$/;
+
+/** 频道过滤项清洗：非法项丢弃，同一频道多次出现合并为一项（空栏目数组表示全选，合并后仍为全选）。 */
+function normalizeChannelFilters(v: unknown): PushChannelFilter[] {
+  if (!Array.isArray(v)) return [];
+  const byChannel = new Map<string, PushChannelFilter>();
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    const channel = typeof entry.channel === "string" ? entry.channel.trim() : "";
+    if (!channel || channel.length > 32 || !CHANNEL_FILTER_KEY.test(channel)) continue;
+    const categories = Array.isArray(entry.categories)
+      ? [...new Set(entry.categories.filter((c): c is string => typeof c === "string").map((c) => c.trim()).filter(Boolean))]
+      : [];
+    const existing = byChannel.get(channel);
+    if (!existing) {
+      byChannel.set(channel, { channel, categories });
+    } else if (existing.categories.length === 0 || categories.length === 0) {
+      existing.categories = [];
+    } else {
+      existing.categories = [...new Set([...existing.categories, ...categories])];
+    }
+  }
+  return [...byChannel.values()].slice(0, 50);
+}
 /** 允许被「强制取自 base」的键：只有 copyFromGlobal 会用到，其余字段仍按 `"x" in raw` 的既有规则。 */
 export type ForcedSettingsKey = "kinds" | "obtainModes" | "categories" | "instantScore" | "batchScore";
 
@@ -306,6 +338,7 @@ export function normalizeSettings(
     kinds: forced.has("kinds") ? base.kinds : "kinds" in raw ? normalizeKinds(raw.kinds) : base.kinds,
     routes: "routes" in raw ? normalizeRoutes(raw.routes) : base.routes,
     categories: forced.has("categories") ? base.categories : "categories" in raw ? normalizeCategories(raw.categories) : base.categories,
+    channelFilters: "channelFilters" in raw ? normalizeChannelFilters(raw.channelFilters) : base.channelFilters ?? [],
     prioritizeSubscribed: typeof raw.prioritizeSubscribed === "boolean" ? raw.prioritizeSubscribed : base.prioritizeSubscribed,
     applyToDigest: typeof raw.applyToDigest === "boolean" ? raw.applyToDigest : base.applyToDigest,
   };
@@ -480,6 +513,8 @@ export function checkPushFilter(
     category?: string | null;
     obtain?: string | null;
     publishedAt?: string | null;
+    expiresAt?: string | null;
+    firstSeenAt?: string | null;
   },
   s: PushSettings,
   aiSettings: AiSettings = getAiSettings(),
@@ -488,6 +523,12 @@ export function checkPushFilter(
   if (!sourceAllowed(item.sourceId, s)) return "source";
   if (!langAllowed(item, s)) return "lang";
   if (!aiAllowed(item, s, aiSettings)) return "ai";
+
+  // 频道过滤非空时按首页频道口径走（复用 applyChannelQuery），旧的 routes / kinds / categories /
+  // obtainModes / maxPrice 内容拦截全部让位；未命中返回 category，质量与来源时效门槛已在上面判过。
+  if (s.channelFilters?.length) {
+    return matchesPushChannelFilters(item, s.channelFilters, getChannels()) ? null : "category";
+  }
 
   const hasEnabledRoutes = s.routes?.some((r) => r.enabled);
   if (hasEnabledRoutes) {
@@ -516,6 +557,8 @@ export function passesPushFilters(
     category?: string | null;
     obtain?: string | null;
     publishedAt?: string | null;
+    expiresAt?: string | null;
+    firstSeenAt?: string | null;
   },
   s: PushSettings,
   aiSettings: AiSettings = getAiSettings(),

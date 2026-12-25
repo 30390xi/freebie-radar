@@ -203,16 +203,16 @@ void main() {
     final api = FakeRadarApi()..loggedIn = true;
     await pumpPage(tester, api);
 
-    expect(find.text('已选 0 / 2（不限）'), findsOneWidget);
+    expect(find.text('未指定（全部）'), findsOneWidget);
 
     await tester.tap(find.text('全选'));
     await tester.pumpAndSettle();
     expect(find.text('已选 2 / 2'), findsOneWidget);
     expect(api.pushPatches.last['categories'], ['game', 'software']);
 
-    await tester.tap(find.text('全不选'));
+    await tester.tap(find.text('清空选择'));
     await tester.pumpAndSettle();
-    expect(find.text('已选 0 / 2（不限）'), findsOneWidget);
+    expect(find.text('未指定（全部）'), findsOneWidget);
     expect(api.pushPatches.last['categories'], isEmpty, reason: '空数组在服务端是「不限」');
   });
 

@@ -19,6 +19,8 @@ class FakeRadarApi implements RadarApi {
   String siteMode;
   List<RadarItem> itemList;
   Taxonomy taxonomyData;
+  /// `fetchTaxonomyJson()` 的原始回包；null 时回落到 [fakeTaxonomyJson]。
+  Map<String, dynamic>? taxonomyJsonOverride;
   bool loggedIn = false;
   AppUser? user;
 
@@ -202,6 +204,9 @@ class FakeRadarApi implements RadarApi {
 
   /// 收到的 PATCH 体（按顺序），用来断言「提交了哪些键」。
   final List<Map<String, dynamic>> pushPatches = [];
+
+  /// 当前保存的频道过滤项（`channelFilters`）。
+  List<Map<String, dynamic>> pushChannelFilters = const [];
   int pushGets = 0;
   int previewCalls = 0;
 
@@ -264,6 +269,12 @@ class FakeRadarApi implements RadarApi {
     }
     if (batch > instant) batch = instant;
 
+    if (patch.containsKey('channelFilters')) {
+      final rawFilters = patch['channelFilters'];
+      pushChannelFilters = rawFilters is List
+          ? rawFilters.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList(growable: false)
+          : const [];
+    }
     pushSettings = MyPushSettings(
       kinds: adopted ? rules.kinds : _patchedList(patch['kinds'], cur.kinds),
       obtainModes: adopted ? rules.obtainModes : _patchedList(patch['obtainModes'], cur.obtainModes),
@@ -281,6 +292,35 @@ class FakeRadarApi implements RadarApi {
       enabled: nextEnabled,
     );
   }
+
+  Map<String, dynamic> _pushConfigJson(MyPushConfig cfg, {bool adopted = false}) => {
+        'config': {'enabled': cfg.enabled, 'settings': _settingsJson(cfg.settings)},
+        'settings': _settingsJson(cfg.settings),
+        'adopted': adopted,
+        'defaults': cfg.defaults == null ? null : _settingsJson(cfg.defaults!),
+        'channel': cfg.channel,
+      };
+
+  Map<String, dynamic> _settingsJson(MyPushSettings settings) => {
+        'kinds': settings.kinds,
+        'obtainModes': settings.obtainModes,
+        'categories': settings.categories,
+        'instantScore': settings.instantScore,
+        'batchScore': settings.batchScore,
+        'deliverVia': settings.deliverVia,
+        'enabled': settings.enabled,
+        'channelFilters': pushChannelFilters,
+      };
+
+  @override
+  Future<Map<String, dynamic>> pushConfigJson({Map<String, dynamic>? patch}) async {
+    if (patch == null) return _pushConfigJson(await getMyPush());
+    final cfg = await patchMyPush(patch);
+    return _pushConfigJson(cfg, adopted: patch['copyFromGlobal'] == true);
+  }
+
+  @override
+  Future<Map<String, dynamic>> fetchTaxonomyJson() async => taxonomyJsonOverride ?? fakeTaxonomyJson();
 
   @override
   Future<PushPreview> previewMyPush({int limit = 12}) async {
@@ -515,7 +555,7 @@ class FakeRadarApi implements RadarApi {
 }
 
 /// 与 `/api/taxonomy` 真实回包同构的最小子集。
-Taxonomy fakeTaxonomy() => Taxonomy.fromJson({
+Map<String, dynamic> fakeTaxonomyJson() => {
       'categories': [
         {'key': 'game', 'label': '游戏'},
         {'key': 'software', 'label': '软件'},
@@ -548,6 +588,7 @@ Taxonomy fakeTaxonomy() => Taxonomy.fromJson({
           'exclude': <String>[],
           'visible': true,
           'order': 1,
+          'labelStyle': 'news',
         },
         {
           'key': 'hidden-channel',
@@ -558,7 +599,10 @@ Taxonomy fakeTaxonomy() => Taxonomy.fromJson({
           'order': 2,
         },
       ],
-    });
+    };
+
+/// 与 `/api/taxonomy` 真实回包同构的最小子集。
+Taxonomy fakeTaxonomy() => Taxonomy.fromJson(fakeTaxonomyJson());
 
 /// 一条与真实 `/api/items` 回包字段一致的条目。
 RadarItem fakeItem({

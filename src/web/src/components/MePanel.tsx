@@ -451,6 +451,7 @@ export function MePanel({
               <UserPushPanel
                 key={me.id}
                 boot={boot}
+                channels={channels}
                 onOpenPushRules={() => setPushView("rules")}
                 onOpenRules={() => onSectionChange("rules")}
               />

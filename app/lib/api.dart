@@ -59,6 +59,8 @@ abstract class RadarApi {
 
   /// 分类 / 形态 / 获取方式的中文名与运行时频道配置。
   Future<Taxonomy> taxonomy();
+  /// `/api/taxonomy` 原始回包：页面要读 `channels[].labelStyle`（models.dart 的 Taxonomy 不含它）。
+  Future<Map<String, dynamic>> fetchTaxonomyJson();
 
   Future<ItemPage> items(FeedQuery query);
 
@@ -90,6 +92,8 @@ abstract class RadarApi {
   /// `adopted` 表示这次请求是否真的从全站复制了规则 —— 界面要按回包回填，别信自己提交的草稿。
   Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch);
 
+  /// `/api/me/push` 原始回包（GET / PATCH 同形状）：页面要读 `settings.channelFilters`。
+  Future<Map<String, dynamic>> pushConfigJson({Map<String, dynamic>? patch});
   /// 按当前设置试算命中条数；[limit] 由服务端夹紧到 1..12。
   Future<PushPreview> previewMyPush({int limit = 12});
 
@@ -185,6 +189,11 @@ class HttpRadarApi implements RadarApi {
   }
 
   @override
+  Future<Map<String, dynamic>> fetchTaxonomyJson() async {
+    return _json('GET', '/api/taxonomy');
+  }
+
+  @override
   Future<ItemPage> items(FeedQuery query) async {
     final decoded = await _json('GET', '/api/items', query: query.toParams());
     try {
@@ -270,6 +279,12 @@ class HttpRadarApi implements RadarApi {
   Future<MyPushConfig> patchMyPush(Map<String, dynamic> patch) async {
     if (patch.isEmpty) throw const ApiFailure('没有要写的推送设置');
     return MyPushConfig.fromJson(await _json('PATCH', '/api/me/push', body: patch));
+  }
+
+  @override
+  Future<Map<String, dynamic>> pushConfigJson({Map<String, dynamic>? patch}) async {
+    if (patch != null && patch.isEmpty) throw const ApiFailure('没有要写的推送设置');
+    return _json(patch == null ? 'GET' : 'PATCH', '/api/me/push', body: patch);
   }
 
   @override

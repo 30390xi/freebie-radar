@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../channel_taxonomy.dart';
 import '../app_state.dart';
 import '../design/tokens.dart';
 import '../feedback.dart';
@@ -49,6 +50,9 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
   Set<String> _obtainModes = <String>{};
   Set<String> _categories = <String>{};
   int _instantScore = 0;
+  List<PushChannelFilter> _channelFilters = const [];
+  ChannelTaxonomy? _channelTaxonomy;
+  bool _advancedOpen = false;
 
   bool _busy = false;
   int _patchSeq = 0;
@@ -106,10 +110,19 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
       _error = null;
     });
     try {
-      final cfg = await state.api.getMyPush();
+      final api = state.api;
+      final raw = await api.pushConfigJson();
+      final cfg = MyPushConfig.fromJson(raw);
+      ChannelTaxonomy? channelTaxonomy;
+      try {
+        channelTaxonomy = ChannelTaxonomy.fromJson(await api.fetchTaxonomyJson());
+      } catch (_) {
+        channelTaxonomy = null;
+      }
       if (!mounted) return;
       setState(() {
-        _apply(cfg);
+        if (channelTaxonomy != null) _channelTaxonomy = channelTaxonomy;
+        _apply(cfg, raw);
         _loading = false;
       });
     } on ApiFailure catch (error) {
@@ -121,8 +134,12 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     }
   }
 
-  void _apply(MyPushConfig cfg) {
+  void _apply(MyPushConfig cfg, [Map<String, dynamic>? raw]) {
     _settings = cfg.settings;
+    final settingsRaw = raw?['settings'];
+    if (settingsRaw is Map<String, dynamic>) {
+      _channelFilters = PushChannelFilter.listFromJson(settingsRaw['channelFilters']);
+    }
     _defaults = cfg.defaults ?? _defaults;
     _obtainModes = cfg.settings.obtainModes.toSet();
     _categories = cfg.settings.categories.toSet();
@@ -141,10 +158,11 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     _lastFailure = null;
     setState(() => _busy = true);
     try {
-      final cfg = await api.patchMyPush(patch);
+      final raw = await api.pushConfigJson(patch: patch);
+      final cfg = MyPushConfig.fromJson(raw);
       if (!mounted) return cfg;
       // 连续拖滑块时只采纳最后一次回包，先到的旧值不能把新值盖回去
-      if (seq == _patchSeq) setState(() => _apply(cfg));
+      if (seq == _patchSeq) setState(() => _apply(cfg, raw));
       // 已经看过试算的话顺手刷新，让「命中 N 条」跟着新设置变
       if (_preview != null) await _refreshPreview();
       return cfg;
@@ -304,6 +322,87 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     await _patch({'categories': next.toList()});
   }
 
+  PushChannelFilter? _channelEntry(String key) {
+    for (final entry in _channelFilters) {
+      if (entry.channel == key) return entry;
+    }
+    return null;
+  }
+
+  Future<void> _selectChannelsMode() async {
+    if (!_enabled) return;
+    final channels = _channelTaxonomy?.visibleChannels ?? const <ChannelInfo>[];
+    if (channels.isEmpty) {
+      showMessage(context, '频道列表还没加载出来，稍后再试');
+      return;
+    }
+    final next = [for (final ch in channels) PushChannelFilter(channel: ch.key, categories: const [])];
+    setState(() => _channelFilters = next);
+    await _patch({'channelFilters': [for (final f in next) f.toJson()]});
+  }
+
+  Future<void> _resetChannelFilters() async {
+    if (!_enabled) return;
+    setState(() => _channelFilters = const []);
+    await _patch({'channelFilters': <Map<String, dynamic>>[]});
+  }
+
+  Future<void> _toggleChannel(String key, bool selected) async {
+    if (!_enabled) return;
+    final next = [..._channelFilters];
+    if (selected) {
+      if (next.any((f) => f.channel == key)) return;
+      next.add(PushChannelFilter(channel: key, categories: const []));
+    } else {
+      next.removeWhere((f) => f.channel == key);
+      if (next.isEmpty) {
+        showMessage(context, '这是最后一个接收频道；如需全部推送请点右上角「恢复不限」');
+        return;
+      }
+    }
+    setState(() => _channelFilters = next);
+    await _patch({'channelFilters': [for (final f in next) f.toJson()]});
+  }
+
+  Future<void> _toggleChannelCategory(String channelKey, String category, bool selected) async {
+    if (!_enabled) return;
+    final index = _channelFilters.indexWhere((f) => f.channel == channelKey);
+    if (index < 0) return;
+    final allKeys = _channelTaxonomy?.categoriesForChannel(channelKey) ?? const <String>[];
+    if (allKeys.isEmpty) return;
+    final entry = _channelFilters[index];
+    final current = entry.categories.isEmpty ? [...allKeys] : [...entry.categories];
+    final nextCats = [...current];
+    if (selected) {
+      if (!nextCats.contains(category)) nextCats.add(category);
+      if (nextCats.length >= allKeys.length) {
+        nextCats.clear();
+      } else {
+        nextCats.sort((a, b) => allKeys.indexOf(a).compareTo(allKeys.indexOf(b)));
+      }
+    } else {
+      nextCats.remove(category);
+      if (nextCats.isEmpty) {
+        showMessage(context, '至少保留一个栏目；想全部栏目请点「全选栏目」');
+        return;
+      }
+    }
+    final next = [..._channelFilters];
+    next[index] = PushChannelFilter(channel: channelKey, categories: nextCats);
+    setState(() => _channelFilters = next);
+    await _patch({'channelFilters': [for (final f in next) f.toJson()]});
+  }
+
+  Future<void> _selectAllChannelCategories(String channelKey) async {
+    if (!_enabled) return;
+    final index = _channelFilters.indexWhere((f) => f.channel == channelKey);
+    if (index < 0) return;
+    final next = [..._channelFilters];
+    next[index] = PushChannelFilter(channel: channelKey, categories: const []);
+    setState(() => _channelFilters = next);
+    await _patch({'channelFilters': [for (final f in next) f.toJson()]});
+  }
+
   Future<void> _commitScore(double value) async {
     if (!_enabled) return;
     final score = value.round();
@@ -383,9 +482,19 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           else if (_error != null)
             _errorCard(colors, _error!)
           else ...[
-            _obtainsCard(colors, enabled),
+            _channelCard(colors, enabled),
             const SizedBox(height: AppSpace.lg),
-            _categoriesCard(colors, enabled, state.taxonomy),
+            if (_channelFilters.isEmpty) ...[
+              _obtainsCard(colors, enabled),
+              const SizedBox(height: AppSpace.lg),
+              _categoriesCard(colors, enabled, state.taxonomy),
+            ] else ...[
+              _advancedToggle(colors, enabled),
+              if (_advancedOpen) ...[
+                const SizedBox(height: AppSpace.lg),
+                _obtainsCard(colors, enabled),
+              ],
+            ],
             const SizedBox(height: AppSpace.lg),
             _scoreCard(colors, enabled),
             const SizedBox(height: AppSpace.lg),
@@ -538,6 +647,161 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     );
   }
 
+  Widget _channelCard(AppColors colors, bool enabled) {
+    final taxonomy = _channelTaxonomy;
+    final channels = taxonomy?.visibleChannels ?? const <ChannelInfo>[];
+    final selected = _channelFilters.isNotEmpty;
+    final hasSettings = _settings != null;
+    return _section(
+      colors,
+      title: '接收频道',
+      trailing: Text(
+        !hasSettings
+            ? '—'
+            : selected
+                ? '已选 ${_channelFilters.length} 个频道'
+                : '不限频道',
+        style: AppType.micro.copyWith(color: colors.ink400, fontFeatures: AppType.tabular),
+      ),
+      caption: '按首页顶部频道选择要推的内容；点进频道可只勾其中几个栏目。',
+      child: !hasSettings
+          ? Text('登录后可选择接收频道。', style: AppType.meta.copyWith(color: colors.ink400))
+          : !selected
+              ? Container(
+                  padding: const EdgeInsets.fromLTRB(AppSpace.md, AppSpace.xs, AppSpace.xs, AppSpace.xs),
+                  decoration: BoxDecoration(color: colors.surfaceSubtle, borderRadius: AppRadius.mdAll),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '当前未单独指定频道（走默认范围）',
+                          style: AppType.meta.copyWith(color: colors.ink600),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: enabled ? () => unawaited(_selectChannelsMode()) : null,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(44, 30),
+                          padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('按首页频道选择'),
+                      ),
+                    ],
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('已按首页频道筛选', style: AppType.meta.copyWith(color: colors.ink600)),
+                        ),
+                        TextButton(
+                          onPressed: enabled ? () => unawaited(_resetChannelFilters()) : null,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 28),
+                            padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('恢复不限'),
+                        ),
+                      ],
+                    ),
+                    if (channels.isEmpty)
+                      Text('频道列表还没加载出来，稍后重试。', style: AppType.meta.copyWith(color: colors.ink400))
+                    else
+                      for (final ch in channels) _channelRow(colors, enabled, ch, taxonomy!),
+                  ],
+                ),
+    );
+  }
+
+  Widget _channelRow(AppColors colors, bool enabled, ChannelInfo channel, ChannelTaxonomy taxonomy) {
+    final entry = _channelEntry(channel.key);
+    final isSelected = entry != null;
+    final allKeys = taxonomy.categoriesForChannel(channel.key);
+    final allSelected = entry != null && entry.categories.isEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _chip(
+                colors,
+                label: channel.label.isEmpty ? channel.key : channel.label,
+                selected: isSelected,
+                onSelected: enabled ? (value) => unawaited(_toggleChannel(channel.key, value)) : null,
+              ),
+              if (isSelected) ...[
+                const Spacer(),
+                TextButton(
+                  onPressed: enabled ? () => unawaited(_selectAllChannelCategories(channel.key)) : null,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 28),
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('全选栏目'),
+                ),
+              ],
+            ],
+          ),
+          if (isSelected && allKeys.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: AppSpace.sm, top: AppSpace.xs),
+              child: Wrap(
+                spacing: AppSpace.sm,
+                runSpacing: AppSpace.sm,
+                children: [
+                  for (final key in allKeys)
+                    _chip(
+                      colors,
+                      label: taxonomy.categoryLabelForChannel(key, channel.key),
+                      selected: allSelected || (entry.categories.contains(key)),
+                      onSelected: enabled ? (value) => unawaited(_toggleChannelCategory(channel.key, key, value)) : null,
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _advancedToggle(AppColors colors, bool enabled) {
+    return _panel(
+      colors,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('高级微调', style: AppType.rowLabel.copyWith(color: colors.ink950))),
+              TextButton(
+                onPressed: () => setState(() => _advancedOpen = !_advancedOpen),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(_advancedOpen ? '收起' : '展开形态'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '频道自带内容范围；最低分仍按下方设置生效。',
+            style: AppType.meta.copyWith(color: colors.ink500),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _obtainsCard(AppColors colors, bool enabled) {
     final total = PushSettingsPage.obtainKeys.length;
     final empty = _obtainModes.isEmpty;
@@ -584,7 +848,7 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     final countLabel = !hasSettings
         ? '已选 — / $total'
         : selectedCount == 0
-            ? '已选 0 / $total（不限）'
+            ? '未指定（全部）'
             : '已选 $selectedCount / $total';
 
     return _section(
@@ -611,11 +875,11 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
               padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text('全不选'),
+            child: const Text('清空选择'),
           ),
         ],
       ),
-      caption: '一个都不选 = 不限分类（不是一条都不推）；全站以后新加的分类要自己勾上。',
+      caption: '未单独勾选分类表示不限分类；想精确限定请用上方「接收频道」按首页频道挑选。',
       child: categories.isEmpty
           ? Text('词表还没加载出来，稍后重试。', style: AppType.meta.copyWith(color: colors.ink400))
           : Wrap(
