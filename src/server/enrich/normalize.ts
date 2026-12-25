@@ -78,7 +78,39 @@ export function cleanText(input: string | null | undefined, maxLength = 400): st
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
-export function parseDate(input: string | number | null | undefined): string | null {
+export type ParseDateOptions = {
+  /** 无时区日期时间字符串的默认时区偏移（分钟，东八区 = 480）。缺省保持原有 new Date(s) 行为。 */
+  defaultTimeZoneOffsetMinutes?: number;
+};
+
+function offsetSuffix(minutes: number, rfc2822: boolean): string {
+  const sign = minutes >= 0 ? "+" : "-";
+  const abs = Math.abs(Math.round(minutes));
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return rfc2822 ? ` ${sign}${hh}${mm}` : `${sign}${hh}:${mm}`;
+}
+
+/** `2026-12-25 11:29:58` / `2026-12-25T11:29:58(.123)`，不含任何时区标记。纯 YYYY-MM-DD 不匹配。 */
+const ISO_NO_ZONE_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
+/** RFC2822 无时区：`Fri, 25 Dec 2026 11:59:23` / `25 Dec 2026 11:59:23`。带 GMT/UTC/±HHMM 的尾部不匹配。 */
+const RFC_NO_ZONE_RE = /^(?:[A-Za-z]{3,9},?\s+)?\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?$/;
+
+function applyDefaultTimeZone(s: string, offsetMinutes: number): string {
+  const iso = ISO_NO_ZONE_RE.exec(s);
+  if (iso) {
+    const [, y, mo, d, h, mi, sec = "00", frac] = iso;
+    const fracPart = frac ? `.${frac.padEnd(3, "0").slice(0, 3)}` : "";
+    return `${y}-${mo}-${d}T${h}:${mi}:${sec}${fracPart}${offsetSuffix(offsetMinutes, false)}`;
+  }
+  if (RFC_NO_ZONE_RE.test(s)) return `${s}${offsetSuffix(offsetMinutes, true)}`;
+  return s;
+}
+
+export function parseDate(
+  input: string | number | null | undefined,
+  options?: ParseDateOptions,
+): string | null {
   if (input === null || input === undefined || input === "") return null;
   if (typeof input === "number") {
     if (!Number.isFinite(input)) return null;
@@ -89,7 +121,10 @@ export function parseDate(input: string | number | null | undefined): string | n
   const s = input.trim();
   if (/^\d{10}$/.test(s)) return new Date(Number(s) * 1000).toISOString();
   if (/^\d{13}$/.test(s)) return new Date(Number(s)).toISOString();
-  const d = new Date(s);
+  const offset = options?.defaultTimeZoneOffsetMinutes;
+  const candidate =
+    typeof offset === "number" && Number.isFinite(offset) ? applyDefaultTimeZone(s, offset) : s;
+  const d = new Date(candidate);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 

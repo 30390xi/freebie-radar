@@ -6,6 +6,8 @@ import { MAX_HTTP_RESPONSE_BYTES, MaxBytesError } from "../http.ts";
 import type { Collector, RawItem } from "./types.ts";
 
 export const DEFAULT_RSS_MAX_BYTES = 4 * 1024 * 1024;
+/** 无时区 <pubDate> 默认按北京时间（UTC+8）解析。 */
+const RSS_DEFAULT_TZ_OFFSET_MINUTES = 8 * 60;
 
 type FeedSpec = {
   id: string;
@@ -230,7 +232,11 @@ export const rssCollector: Collector = {
 
           const published =
             textOf(it.pubDate) || textOf(it.published) || textOf(it.updated) || textOf(it["dc:date"]);
-          const saleEnds = it.saleends ? parseDate(textOf(it.saleends)) : null;
+          // 国内 RSS 源的 <pubDate> 常常不带时区后缀（如 `Fri, 25 Dec 2026 11:59:23`），
+          // 按 UTC 解析会把发布时间整体推快 8 小时落到未来；统一按北京时间理解。
+          const saleEnds = it.saleends
+            ? parseDate(textOf(it.saleends), { defaultTimeZoneOffsetMinutes: RSS_DEFAULT_TZ_OFFSET_MINUTES })
+            : null;
           const fullPrice = textOf(it.fullPrice).trim();
 
           const externalId = (it.guid ? textOf(it.guid) : "") || textOf(it.id) || link;
@@ -241,7 +247,7 @@ export const rssCollector: Collector = {
             title: cleanT,
             summary: fullPrice && feed.only100Off ? `原价 ${fullPrice} 限时 100% 免费 · ${cleanS}`.slice(0, 400) : cleanS,
             author: textOf(it.author) || textOf(it["dc:creator"]) || null,
-            publishedAt: parseDate(published),
+            publishedAt: parseDate(published, { defaultTimeZoneOffsetMinutes: RSS_DEFAULT_TZ_OFFSET_MINUTES }),
             expiresAt: saleEnds,
             imageUrl: imageOf(it, rawSummary, link),
             categoryHint: feed.only100Off ? "game" : typeof feed.categoryHint === "string" ? feed.categoryHint : undefined,

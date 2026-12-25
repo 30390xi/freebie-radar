@@ -1,4 +1,12 @@
 import type { Collector, RawItem } from "./types.ts";
+import { parseDate } from "../enrich/normalize.ts";
+
+/** GamerPower 的日期是 UTC、空格分隔且不带 Z（`2026-12-24 11:06:26`），必须转成标准 UTC ISO。 */
+function parseGamerPowerDate(raw: string | undefined | null): string | null {
+  const s = (raw ?? "").trim();
+  if (!s || s === "N/A" || /^0000/.test(s)) return null;
+  return parseDate(s, { defaultTimeZoneOffsetMinutes: 0 });
+}
 
 type Giveaway = {
   id: number;
@@ -41,8 +49,8 @@ export const gamerpowerCollector: Collector = {
         title: g.title,
         summary: [g.description, g.worth ? "价值 " + g.worth : ""].filter(Boolean).join(" · "),
         author: (g.platforms ?? "").split(",")[0]?.trim() || null,
-        publishedAt: g.published_date || null,
-        expiresAt: g.end_date && g.end_date !== "N/A" ? g.end_date : null,
+        publishedAt: parseGamerPowerDate(g.published_date),
+        expiresAt: parseGamerPowerDate(g.end_date),
         tags: [g.platforms ?? "", g.type ?? ""].flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean),
         raw: { worth: g.worth, users: g.users, platforms: g.platforms, type: g.type },
         imageUrl: g.image || g.thumbnail || null,

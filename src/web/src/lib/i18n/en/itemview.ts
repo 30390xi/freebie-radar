@@ -81,4 +81,7 @@ export const EN_ITEMVIEW: Record<string, string> = {
   "仅对「{name}」生效": "Only for “{name}”",
   "仅隐藏这一条": "Hide just this one",
   "加入屏蔽规则": "Add block rule",
+  "未注明": "Not specified",
+  "{n} 分钟后结束": "Ends in {n} min",
+  "{n} 小时后结束": "Ends in {n} h",
 };

@@ -29,6 +29,7 @@ import { refreshTitleAliasMap } from "./enrich/alias.ts";
 import { getSiteFeedToken, loginRequiredIgnoredReason, loginWallActive, siteFeedTokenSource } from "./login-wall.ts";
 import { redactLogLine } from "./log-redact.ts";
 import { setCurrentRequest, slowLogConfig, startEventLoopMonitor } from "./slowlog.ts";
+import { runTimeAccuracyDatafix } from "./time-datafix.ts";
 
 migrate();
 ensureSources();
@@ -195,6 +196,14 @@ if (config.enableScheduler) {
     /* ignore */
   }
   setInterval(tickCleanup, 12 * 3600_000);
+}
+
+// 存量时间修正（无时区 RSS 偏移 8h / 非标准 ISO / 老帖刷新顶帖）：幂等只跑一次，
+// 必须在聚类缓存与列表代表集预热之前完成，否则预热读到的是修正前的时间。
+try {
+  runTimeAccuracyDatafix();
+} catch (err) {
+  console.error(`[datafix] 时间修正失败（不阻断启动）：${err instanceof Error ? err.message : String(err)}`);
 }
 
 // 聚类缓存预热：**必须在 listen 之前跑完**。

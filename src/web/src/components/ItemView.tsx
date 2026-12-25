@@ -16,7 +16,7 @@ import {
   ThumbsUp,
   X,
 } from "lucide-react";
-import { KIND_LABEL, OBTAIN_HINT, OBTAIN_LABEL, categoryLabelForKind, expiresLabel, extractBlockCandidates, timeAgo } from "../lib/sources.ts";
+import { KIND_LABEL, OBTAIN_HINT, OBTAIN_LABEL, categoryLabelForKind, deadlineCountdown, expiresLabel, extractBlockCandidates, formatItemTime } from "../lib/sources.ts";
 import type { Item } from "../types.ts";
 import { ItemClassificationEditor, type ClassificationPatch } from "./ItemClassificationEditor.tsx";
 import { t } from "../lib/i18n.ts";
@@ -25,9 +25,37 @@ import { Dialog } from "./Dialog.tsx";
 import { useNow } from "../lib/clock.ts";
 
 /** 相对时间：订阅共享时钟，只有这一小块每 30 秒重渲染。 */
-export function RelativeTime({ iso, className = "" }: { iso: string | null | undefined; className?: string }) {
+export function RelativeTime({ item, className = "" }: { item: Pick<Item, "title" | "published_at" | "first_seen_at">; className?: string }) {
   useNow();
-  return <span className={className}>{timeAgo(iso)}</span>;
+  return <span className={className}>{formatItemTime(item)}</span>;
+}
+
+/** 把 UTC ISO 转成浏览器本地时区的 `YYYY-MM-DD HH:mm`；无效串原样返回。 */
+export function formatLocalDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+}
+
+/** 列表行是否展示截止倒计时：限免/好价/免费/有条件领取的条目才有意义。 */
+function hasDeadlineBadge(item: Item): boolean {
+  return (
+    item.kind === "freebie" ||
+    item.kind === "deal" ||
+    item.is_free === 1 ||
+    item.obtain === "free" ||
+    item.obtain === "conditional"
+  );
 }
 
 export function CodeChip({ code, onCopy }: { code: string; onCopy: (code: string) => void }) {
@@ -202,7 +230,8 @@ export function CompactRow({
   /** 公开站登录用户、以及自建站（单用户，写 items 全局列）显示点赞；公开站访客不显示 */
   canLike?: boolean;
 }) {
-  const exp = expiresLabel(item.expires_at);
+  const deadline = hasDeadlineBadge(item) ? deadlineCountdown(item.expires_at) : null;
+  const exp = deadline ?? expiresLabel(item.expires_at);
   const scoreDisplay = resolveDisplayScore(item);
   const codes = Array.isArray(item.codes) ? item.codes : [];
   const matched = Array.isArray(item.matched) ? item.matched : [];
@@ -317,15 +346,15 @@ export function CompactRow({
           )}
           {exp && (
             <>
-              <MetaSep />
-              <span className={"shrink-0 " + (exp.urgent ? "font-medium text-code" : "text-ink-500")}>
+              <MetaSep className={deadline ? "sm:hidden" : undefined} />
+              <span className={"shrink-0 " + (deadline ? "sm:hidden " : "") + (exp.urgent ? "font-medium text-code" : "text-ink-500")}>
                 {exp.text}
               </span>
             </>
           )}
           <MetaSep className="sm:hidden" />
           <span className="shrink-0 tabular-nums text-ink-400 sm:hidden">
-            <RelativeTime iso={item.published_at ?? item.first_seen_at} />
+            <RelativeTime item={item} />
           </span>
         </div>
         {showSummary && item.ai?.reason && <p title={item.ai.reason} className="row-summary mt-1 text-[12px] leading-relaxed text-ink-500">{item.ai.reason}</p>}
@@ -386,8 +415,13 @@ export function CompactRow({
             <ArrowUpRight size={15} />
           </a>
         </div>
-        <span className="hidden w-[72px] shrink-0 whitespace-nowrap text-right font-mono text-[12px] tabular-nums text-ink-400 sm:inline-block">
-          <RelativeTime iso={item.published_at ?? item.first_seen_at} />
+        <span
+          className={
+            "hidden w-[84px] shrink-0 whitespace-nowrap text-right font-mono text-[12px] tabular-nums sm:inline-block " +
+            (deadline?.urgent ? "font-medium text-code" : "text-ink-400")
+          }
+        >
+          {deadline ? deadline.text : <RelativeTime item={item} />}
         </span>
       </div>
     </div>
@@ -453,7 +487,8 @@ export function ItemCard({
   /** 首屏前几张卡片免 lazy，避免拖慢 LCP */
   priority?: boolean;
 }) {
-  const exp = expiresLabel(item.expires_at);
+  const deadline = hasDeadlineBadge(item) ? deadlineCountdown(item.expires_at) : null;
+  const exp = deadline ?? expiresLabel(item.expires_at);
   const scoreDisplay = resolveDisplayScore(item);
   const codes = Array.isArray(item.codes) ? item.codes : [];
   const matched = Array.isArray(item.matched) ? item.matched : [];
@@ -599,7 +634,7 @@ export function ItemCard({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="tabular-nums"><RelativeTime iso={item.published_at ?? item.first_seen_at} /></span>
+            <span className="tabular-nums"><RelativeTime item={item} /></span>
             {exp && (
               <span className={"inline-flex items-center gap-1 truncate " + (exp.urgent ? "font-medium text-code" : "")}>
                 <Clock3 size={11} /> {exp.text}
@@ -731,6 +766,10 @@ export function ItemDetailDrawer({
   canLike?: boolean;
 }) {
   const exp = expiresLabel(item.expires_at);
+  const publishedMs = item.published_at ? new Date(item.published_at).getTime() : NaN;
+  const firstSeenMs = new Date(item.first_seen_at).getTime();
+  const showCollectedTime =
+    Boolean(item.published_at) && !Number.isNaN(publishedMs) && !Number.isNaN(firstSeenMs) && Math.abs(firstSeenMs - publishedMs) > 5 * 60_000;
   const scoreDisplay = resolveDisplayScore(item);
   const codes = Array.isArray(item.codes) ? item.codes : [];
   const obtainMode = item.obtain ?? "free";
@@ -895,20 +934,15 @@ export function ItemDetailDrawer({
                     : Math.round(item.score)}
                 </span>
               </dd>
-              <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-ink-500">
-                {item.published_at ? item.published_at.replace("T", " ").slice(0, 16) : item.first_seen_at.replace("T", " ").slice(0, 16)}
-              </dd>
-              {item.published_at && item.first_seen_at.slice(0, 16) !== item.published_at.slice(0, 16) && (
-                <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-ink-400">
-                  {t("收录时间")} {item.first_seen_at.replace("T", " ").slice(5, 16)}
-                </dd>
-              )}
             </div>
             <div className="bg-canvas p-2.5">
               <dt className="text-[11px] text-ink-500">{t("截止时间")}</dt>
               <dd className={"mt-0.5 font-mono tabular-nums " + (exp?.urgent ? "font-semibold text-code" : "text-ink-900")}>
-                {exp ? exp.text : item.expires_at ? item.expires_at.replace("T", " ").slice(0, 16) : "—"}
+                {item.expires_at ? formatLocalDateTime(item.expires_at) : t("未注明")}
               </dd>
+              {item.expires_at && exp && (
+                <dd className={"mt-0.5 text-[11px] " + (exp.urgent ? "font-medium text-code" : "text-ink-500")}>{exp.text}</dd>
+              )}
             </div>
             <div className="bg-canvas p-2.5">
               <dt className="text-[11px] text-ink-500">{t("来源 ID")}</dt>
@@ -918,6 +952,10 @@ export function ItemDetailDrawer({
               </dd>
             </div>
           </dl>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 font-mono text-[11px] tabular-nums text-ink-500">
+            <span>{t("发布时间")} {formatLocalDateTime(item.published_at ?? item.first_seen_at)}</span>
+            {showCollectedTime && <span>{t("收录时间")} {formatLocalDateTime(item.first_seen_at)}</span>}
+          </div>
 
           {item.ai?.reason && (
             <div

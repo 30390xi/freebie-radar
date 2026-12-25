@@ -119,14 +119,24 @@ export function groupOfSource(s: Source): SourceGroupKey {
   return "deals";
 }
 
-export function timeAgo(iso: string | null | undefined, nowMs = Date.now()): string {
+/** 官方预告（Epic「即将免费」等）允许把未来开卖时间显示成「X 小时后开始」。 */
+export function isUpcomingTitle(title: string | null | undefined): boolean {
+  return /即将免费|预告/.test(title ?? "");
+}
+
+export function timeAgo(
+  iso: string | null | undefined,
+  nowMs = Date.now(),
+  opts: { allowFuture?: boolean } = {},
+): string {
   if (!iso) return "—";
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return "—";
   const diff = nowMs - ms;
-  // 未来时间戳（Epic「即将免费」把开卖时间写进 published_at）不能算成「刚刚」，
-  // 否则列表会永远停在刚打开的那一刻。
+  // 未来时间戳只有官方预告才有意义（Epic「即将免费」把开卖时间写进 published_at）；
+  // 普通条目出现未来时间多半是时区/脏数据，不能显示成「X 小时后开始」，回退成「刚刚」。
   if (diff < 0) {
+    if (!opts.allowFuture) return t("刚刚");
     const inMin = Math.round(-diff / 60000);
     if (inMin < 60) return t("即将开始");
     const inHour = Math.round(inMin / 60);
@@ -143,6 +153,20 @@ export function timeAgo(iso: string | null | undefined, nowMs = Date.now()): str
   return new Date(iso).toLocaleDateString(dateLocale());
 }
 
+/** 列表行时间：非预告条目的未来 published_at 回退用 first_seen_at 计算相对时间。 */
+export function formatItemTime(
+  item: { title?: string | null; published_at?: string | null; first_seen_at?: string | null },
+  nowMs = Date.now(),
+): string {
+  const allowFuture = isUpcomingTitle(item.title);
+  const published = item.published_at;
+  if (published && !allowFuture) {
+    const pubMs = new Date(published).getTime();
+    if (!Number.isNaN(pubMs) && pubMs > nowMs) return timeAgo(item.first_seen_at ?? published, nowMs);
+  }
+  return timeAgo(published ?? item.first_seen_at, nowMs, { allowFuture });
+}
+
 export function expiresLabel(iso: string | null | undefined): { text: string; urgent: boolean } | null {
   if (!iso) return null;
   const ms = new Date(iso).getTime();
@@ -150,6 +174,25 @@ export function expiresLabel(iso: string | null | undefined): { text: string; ur
   const days = Math.ceil((ms - Date.now()) / 86_400_000);
   if (days < 0) return { text: t("已过期"), urgent: true };
   if (days === 0) return { text: t("今天截止"), urgent: true };
+  return { text: t("{n} 天后截止", { n: days }), urgent: days <= 3 };
+}
+
+/** 列表行右侧截止倒计时：<24h 精确到小时/分钟，≥24h 用天；urgent 沿用警示高亮。 */
+export function deadlineCountdown(
+  iso: string | null | undefined,
+  nowMs = Date.now(),
+): { text: string; urgent: boolean } | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return null;
+  const left = ms - nowMs;
+  if (left < 0) return { text: t("已过期"), urgent: true };
+  if (left < 3_600_000) {
+    return { text: t("{n} 分钟后结束", { n: Math.max(1, Math.round(left / 60_000)) }), urgent: true };
+  }
+  const hours = Math.round(left / 3_600_000);
+  if (hours < 24) return { text: t("{n} 小时后结束", { n: Math.max(1, hours) }), urgent: true };
+  const days = Math.ceil(left / 86_400_000);
   return { text: t("{n} 天后截止", { n: days }), urgent: days <= 3 };
 }
 

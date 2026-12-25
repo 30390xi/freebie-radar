@@ -958,6 +958,69 @@ function dropsText(drops: RunDrops): string {
   return " drops={" + parts.map(([k, n]) => `"${k}":${n}`).join(",") + "}";
 }
 
+/** 未来 published_at 容差：比 now/first_seen 晚超过 15 分钟视为时区错位或上游刷时间。 */
+export const PUBLISHED_FUTURE_TOLERANCE_MS = 15 * 60_000;
+const TZ_OFFSET_GUESS_MS = 8 * 3600_000;
+/** 上游把错误时间「修正得更早」时的合理幅度上限，超过视为脏数据不采纳。 */
+const PUBLISHED_EARLIER_CORRECTION_LIMIT_MS = 30 * 86_400_000;
+
+function isoMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** Epic 官方「即将免费」预告把开卖时间写进 published_at，属于有意为之的未来时间。 */
+export function isUpcomingAllowFuture(sourceId: string, title: string): boolean {
+  return sourceId === "epic-free" && /即将免费|预告/.test(title);
+}
+
+/** 新入库条目的 published_at：未来时间先猜时区差 8h，仍不合理就封顶到 firstSeen。 */
+export function resolvePublishedAtForInsert(
+  rawPublishedAt: string | null | undefined,
+  firstSeenAtIso: string,
+  nowMs: number,
+  opts: { allowFuture?: boolean } = {},
+): string | null {
+  const rawMs = isoMs(rawPublishedAt);
+  if (rawMs === null) return null;
+  if (opts.allowFuture) return new Date(rawMs).toISOString();
+  const firstSeenMs = isoMs(firstSeenAtIso) ?? nowMs;
+  const ceiling = nowMs + PUBLISHED_FUTURE_TOLERANCE_MS;
+  if (rawMs > ceiling) {
+    const shifted = rawMs - TZ_OFFSET_GUESS_MS;
+    if (shifted <= ceiling) return new Date(shifted).toISOString();
+    return new Date(firstSeenMs).toISOString();
+  }
+  return new Date(rawMs).toISOString();
+}
+
+/**
+ * 已入库条目的 published_at 更新规则：绝不允许往更晚（更新）的方向刷新去顶帖。
+ * 只在「上游把错误时间修正得更早、且不晚于 first_seen + 15min、差值合理」时才采纳新值。
+ */
+export function resolvePublishedAtForUpdate(
+  existingPublishedAt: string | null | undefined,
+  incomingPublishedAt: string | null | undefined,
+  firstSeenAtIso: string,
+  nowMs: number,
+  opts: { allowFuture?: boolean } = {},
+): string | null {
+  const existingMs = isoMs(existingPublishedAt);
+  const incomingMs = isoMs(incomingPublishedAt);
+  const firstSeenMs = isoMs(firstSeenAtIso) ?? nowMs;
+  const ceiling = firstSeenMs + PUBLISHED_FUTURE_TOLERANCE_MS;
+  if (existingMs !== null) {
+    if (incomingMs === null || incomingMs >= existingMs) return new Date(existingMs).toISOString();
+    if (incomingMs > ceiling) return new Date(existingMs).toISOString();
+    if (existingMs - incomingMs > PUBLISHED_EARLIER_CORRECTION_LIMIT_MS) return new Date(existingMs).toISOString();
+    return new Date(incomingMs).toISOString();
+  }
+  if (incomingMs === null) return null;
+  if (!opts.allowFuture && incomingMs > ceiling) return null;
+  return new Date(incomingMs).toISOString();
+}
+
 function persist(
   sourceId: string,
   items: RawItem[],
@@ -1002,6 +1065,9 @@ function persist(
         drops.invalid += 1;
         continue;
       }
+      const nowMs = Date.parse(now);
+      const allowFuture = isUpcomingAllowFuture(sourceId, e.title);
+      const insertPublishedAt = resolvePublishedAtForInsert(e.publishedAt, now, nowMs, { allowFuture });
 
       const verdict = aiMap?.get(index) ?? null;
       const effectiveObtainRaw = verdict?.obtain ?? e.obtain;
@@ -1066,7 +1132,7 @@ function persist(
 const scoreCtx = {
         title: e.title,
         summary: e.summary ?? "",
-        publishedAt: e.publishedAt ?? null,
+        publishedAt: insertPublishedAt,
         sourceId,
         category: effectiveCategory,
         codes: e.codes,
@@ -1084,7 +1150,7 @@ const scoreCtx = {
       const status = e.keep ? "active" : "expired";
       const titleKey = resolveDbMergeKey(e.title, e.summary ?? "", {
         category: effectiveCategory,
-        publishedAt: e.publishedAt ?? null,
+        publishedAt: insertPublishedAt,
       });
 
       const existing = get<{
@@ -1096,12 +1162,21 @@ const scoreCtx = {
         kind: string | null;
         ai_quality: number | null;
         canonical_id: number | null;
+        published_at: string | null;
+        first_seen_at: string | null;
       }>(
-        "SELECT id, title, ai_keep, obtain, ai, kind, ai_quality, canonical_id FROM items WHERE source_id = ? AND external_id = ?",
+        "SELECT id, title, ai_keep, obtain, ai, kind, ai_quality, canonical_id, published_at, first_seen_at FROM items WHERE source_id = ? AND external_id = ?",
         sourceId,
         e.externalId,
       );
       if (existing) {
+        const nextPublishedAt = resolvePublishedAtForUpdate(
+          existing.published_at,
+          e.publishedAt ?? null,
+          existing.first_seen_at ?? now,
+          nowMs,
+          { allowFuture },
+        );
         let existingQuality: number | null = existing.ai_quality ?? null;
         if (existingQuality === null && existing.ai) {
           try {
@@ -1198,7 +1273,7 @@ const scoreCtx = {
             e.baseScore,
             nextScore,
             e.expiresAt,
-            e.publishedAt ?? null,
+            nextPublishedAt,
             JSON.stringify(e.raw ?? {}),
             now,
             e.price,
@@ -1229,8 +1304,8 @@ const scoreCtx = {
         drops.existing += 1;
         continue;
       }
-      if (e.publishedAt) {
-        const pubMs = Date.parse(e.publishedAt);
+      if (insertPublishedAt) {
+        const pubMs = Date.parse(insertPublishedAt);
         if (!Number.isNaN(pubMs) && pubMs < staleCutoffMs) {
           skipped += 1;
           drops.stale += 1;
@@ -1255,7 +1330,7 @@ const scoreCtx = {
           e.baseScore,
           score,
           e.expiresAt,
-          e.publishedAt ?? null,
+          insertPublishedAt,
           JSON.stringify(e.raw ?? {}),
           status,
           aiJson,
@@ -1295,7 +1370,7 @@ const scoreCtx = {
           summary: e.summary ?? null,
           content: e.content ?? null,
 canonicalId: null,
-          publishedAt: e.publishedAt ?? null,
+          publishedAt: insertPublishedAt,
         });
       } catch (err) {
         if (/UNIQUE/i.test(String(err))) {
