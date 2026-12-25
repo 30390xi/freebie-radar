@@ -1,6 +1,8 @@
 import { all, get, run, tx } from "../db.ts";
 import { aiReady, getAiSettings, type AiSettings } from "./ai-settings.ts";
 import { requestAiText } from "./ai-client.ts";
+import { reconcileRecentCanonicalClusters } from "./canonical-reconcile.ts";
+import { extractBookNames, extractIssueIndexes, extractPlatformBrands } from "./dedup.ts";
 
 export type DedupCandidate = {
   id: number;
@@ -24,6 +26,7 @@ const DEDUP_SYSTEM_PROMPT = [
   "判定为重复（必须填写 duplicateOfId）的典型情况：",
   "- 同活动不同平台/品牌简称或措辞（如「B站免费领7天大会员」与「哔哩哔哩为庆祝BLG夺冠赠送大会员」、「BLG夺冠送七天大会员」）",
   "- 同款限免游戏/软件的不同来源报道或中英文版本",
+  "- 同一款免费游戏/同一活动即使被标成不同 kind（info / deal / freebie）也仍是同一事件，必须判为重复",
   "- 同一条宏观/科技新闻的不同媒体改写（如央视、中新网、BBC 报道同一政策/事件）",
   "",
   "严禁误判为重复（必须返回 duplicateOfId: null）：",
@@ -175,6 +178,74 @@ export async function findSemanticDuplicatesWithAi(
   return out;
 }
 
+const DEDUP_STOP = new Set([
+  "the", "and", "for", "with", "you", "your", "free", "new", "now", "get", "from", "this", "that", "are", "was",
+  "were", "will", "can", "all", "any", "out", "one", "two", "day", "days", "today", "more", "than", "about",
+  "into", "over", "just", "like", "use", "using", "used", "how", "what", "why", "when", "where", "which", "who",
+  "not", "but", "its", "has", "have", "had", "been", "they", "them", "their", "news", "info", "post", "blog",
+  "video", "live", "off", "deal", "deals", "sale", "offer", "offers", "game", "games", "store", "epic", "steam",
+  "gog", "xbox", "psn", "switch", "humble", "itch",
+  "免费", "免费领", "领取", "白嫖", "限时", "限量", "活动", "福利", "最新", "推荐", "官方", "今日", "今天", "明天",
+  "明日", "一个", "可以", "怎么", "如何", "什么", "这个", "那个", "我们", "大家", "目前", "直接", "详情", "地址",
+  "原文", "报道", "消息", "更新", "发布", "上线", "新增", "分享", "游戏", "平台", "商城", "商店", "限免", "喜加一",
+  "送", "的", "了", "和", "与", "在", "是", "有",
+]);
+
+const CJK_STOP_RE = new RegExp(
+  [...DEDUP_STOP]
+    .filter((s) => /^[\u4e00-\u9fff]+$/.test(s))
+    .sort((a, b) => b.length - a.length)
+    .join("|"),
+  "g",
+);
+
+/** 轻量语义信号：作品名 / 归一品牌 / 期数序号 / 有效中英文关键词。 */
+export function semanticSignals(item: { title: string; summary?: string | null }): Set<string> {
+  const out = new Set<string>();
+  const title = item.title ?? "";
+  for (const name of extractBookNames(title)) {
+    const norm = name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+    if (norm.length >= 2) out.add(`book:${norm}`);
+  }
+  for (const b of extractPlatformBrands(title)) out.add(`brand:${b}`);
+  for (const idx of extractIssueIndexes(title)) out.add(idx);
+  const text = `${title} ${item.summary ?? ""}`.toLowerCase();
+  for (const w of text.match(/[a-z][a-z0-9]{2,}/g) ?? []) {
+    if (!DEDUP_STOP.has(w)) out.add(`w:${w}`);
+  }
+  const cjk = text.replace(/[a-z0-9]+/g, " ").replace(/[^\u4e00-\u9fff]+/g, " ").replace(CJK_STOP_RE, " ");
+  for (const seg of cjk.split(" ")) {
+    if (seg.length < 2) continue;
+    for (let i = 0; i < seg.length - 1; i += 1) {
+      const bi = seg.slice(i, i + 2);
+      if (!DEDUP_STOP.has(bi)) out.add(`w:${bi}`);
+    }
+  }
+  return out;
+}
+
+/** 相关性预筛：与当前 anchors 有任一信号交集才值得送 LLM（没有 anchors 时交给候选互比）。 */
+export function hasRelevanceOverlap(
+  candidate: { title: string; summary?: string | null },
+  anchors: ReadonlyArray<{ title: string; summary?: string | null }>,
+): boolean {
+  if (!anchors.length) return true;
+  const cand = semanticSignals(candidate);
+  if (!cand.size) return false;
+  for (const a of anchors) {
+    for (const s of semanticSignals(a)) {
+      if (cand.has(s)) return true;
+    }
+  }
+  return false;
+}
+
+function dedupPoolOf(kind: string | null | undefined): string {
+  if (kind === "opensource") return "opensource";
+  if (kind === "freebie" || kind === "deal" || kind === "info" || !kind) return "event";
+  return kind;
+}
+
 /**
  * 审核后自动聚类：将新通过审核的条目与近 N 小时已有留存条目对比，写入 canonical_id 供列表与热点折迭。
  */
@@ -183,10 +254,18 @@ export async function dedupeKeptItemsWithAi(
   settings?: AiSettings,
 ): Promise<{ merged: number }> {
   const s = settings ?? getAiSettings();
-  if (!itemIds.length || !s.aiDedupEnabled || !aiReady(s)) return { merged: 0 };
+  // 确定性补聚类先跑：零 Token、毫秒级，即使 AI 去重关闭也把近 48h 漏并的条目补上
+  let linked = 0;
+  try {
+    linked = reconcileRecentCanonicalClusters().linked;
+    if (linked) console.log(`[ai-dedup] 确定性补聚类 ${linked} 条`);
+  } catch (err) {
+    console.warn("[ai-dedup] 确定性补聚类失败:", err instanceof Error ? err.message : String(err));
+  }
+  if (!itemIds.length || !s.aiDedupEnabled || !aiReady(s)) return { merged: linked };
 
   const uniqueIds = [...new Set(itemIds.filter((id) => Number.isFinite(id) && id > 0))];
-  if (!uniqueIds.length) return { merged: 0 };
+  if (!uniqueIds.length) return { merged: linked };
   const ph = uniqueIds.map(() => "?").join(",");
   const rows = all<{
     id: number;
@@ -202,31 +281,36 @@ export async function dedupeKeptItemsWithAi(
       ORDER BY id ASC`,
     ...uniqueIds,
   );
-  if (!rows.length) return { merged: 0 };
+  if (!rows.length) return { merged: linked };
 
   const cutoff = new Date(Date.now() - s.aiDedupWindowHours * 3_600_000).toISOString();
   let merged = 0;
 
-  // 按 kind 分组，减少无关跨频道比较
-  const byKind = new Map<string, DedupCandidate[]>();
+  // 跨 kind 合并成「福利与资讯事件池」：同一款游戏/同一活动常被 AI 判成 info / deal / freebie 三种形态
+  const byPool = new Map<string, DedupCandidate[]>();
   for (const r of rows) {
-    const k = r.kind ?? "freebie";
-    const list = byKind.get(k) ?? [];
+    const k = dedupPoolOf(r.kind);
+    const list = byPool.get(k) ?? [];
     list.push({
       id: r.id,
       title: r.title,
       summary: r.summary,
-      kind: k,
+      kind: r.kind ?? "freebie",
       category: r.category,
       canonicalId: r.canonical_id,
     });
-    byKind.set(k, list);
+    byPool.set(k, list);
   }
 
-  for (const [kind, cands] of byKind) {
+  for (const [pool, cands] of byPool) {
     const excludeSet = new Set(cands.map((c) => c.id));
-    // 只有 1-2 条时用 LLM 比对不划算（单次 2-3 秒），留给推送前的按需比对
-    if (cands.length < 3) continue;
+    const poolFilter =
+      pool === "opensource"
+        ? "COALESCE(kind, 'freebie') = 'opensource'"
+        : pool === "event"
+          ? "COALESCE(kind, 'freebie') IN ('freebie', 'deal', 'info')"
+          : "COALESCE(kind, 'freebie') = ?";
+    const anchorParams = pool === "opensource" || pool === "event" ? [cutoff] : [pool, cutoff];
     const anchorRows = all<{
       id: number;
       title: string;
@@ -239,13 +323,12 @@ export async function dedupeKeptItemsWithAi(
          FROM items
         WHERE status = 'active'
           AND ai_keep = 1
-          AND COALESCE(kind, 'freebie') = ?
+          AND ${poolFilter}
           AND COALESCE(published_at, first_seen_at) >= ?
           AND (canonical_id IS NULL OR canonical_id = id)
         ORDER BY COALESCE(pushed_at, '') DESC, score DESC, id DESC
         LIMIT 40`,
-      kind,
-      cutoff,
+      ...anchorParams,
     ).filter((a) => !excludeSet.has(a.id));
 
     const anchors: DedupCandidate[] = anchorRows.map((a) => ({
@@ -259,22 +342,25 @@ export async function dedupeKeptItemsWithAi(
 
     for (let i = 0; i < cands.length; i += 12) {
       const chunk = cands.slice(i, i + 12);
-      const matches = await findSemanticDuplicatesWithAi(chunk, anchors, s);
+      // 轻量相关性预筛控成本：与 anchors 零交集才跳过 LLM；有交集（哪怕 1 条候选）必须送比对
+      const relevant = anchors.length ? chunk.filter((c) => hasRelevanceOverlap(c, anchors)) : chunk;
+      if (!relevant.length) continue;
+      const matches = await findSemanticDuplicatesWithAi(relevant, anchors, s);
       for (const [idx, m] of matches) {
-        const cand = chunk[idx];
+        const cand = relevant[idx];
         if (!cand) continue;
         linkCanonicalCluster(cand.id, m.duplicateOfId);
         merged += 1;
         console.log(`[ai-dedup] 聚类 #${cand.id} -> #${m.duplicateOfId}: ${m.reason}`);
       }
       // 未被合并的本批代表也补充进后续分片基准池
-      for (let j = 0; j < chunk.length; j += 1) {
-        if (!matches.has(j) && anchors.length < 40) anchors.push(chunk[j]!);
+      for (let j = 0; j < relevant.length; j += 1) {
+        if (!matches.has(j) && anchors.length < 40) anchors.push(relevant[j]!);
       }
     }
   }
 
-  return { merged };
+  return { merged: merged + linked };
 }
 
 /**

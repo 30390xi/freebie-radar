@@ -3,7 +3,7 @@ import type { RawItem } from "../collectors/types.ts";
 import { extractCodes } from "./codes.ts";
 import { extractPrice } from "./pricing.ts";
 
-import { OPENSOURCE_HINT, PROMO_HINT } from "./noise.ts";
+import { isRedPacketReferralPromo, OPENSOURCE_HINT, PROMO_HINT } from "./noise.ts";
 import { guessObtain, type ObtainMode } from "./obtain.ts";
 import { capKindByHost, guessKind, isContentKind, KIND_LABEL, resolveKind, type ContentKind } from "./kind.ts";
 import { CATEGORY_LABEL, isCategory, type Category } from "../../shared/taxonomy.ts";
@@ -372,6 +372,19 @@ export function demoteEditorialGoods(
   return "tech";
 }
 
+
+/**
+ * 红包口令/扫码拉新硬保护：AI 审核落库前再过一道规则硬校正，
+ * 防止旧 prompt / 模型误判把推广软文落成 freebie。
+ */
+export function applyPromoNoiseOverride(
+  title: string,
+  summary: string | null | undefined,
+  result: { kind: ContentKind; obtain: string | null; keep: boolean },
+): { kind: ContentKind; obtain: string | null; keep: boolean } {
+  if (!isRedPacketReferralPromo(title, summary ?? "")) return result;
+  return { kind: "noise", obtain: "promo", keep: false };
+}
 /** 资讯类分类：这些分类的内容是报道，不可能是「白拿福利」，AI 判成 freebie 一律降级为 info。 */
 const EDITORIAL_CATEGORIES = new Set(["finance", "stock", "news"]);
 
@@ -750,6 +763,11 @@ export function enrichItem(
     guardEnabled: hints?.guardEnabled,
   };
   let kind = guessKind(kindInput);
+  // 红包口令/扫码拉新推广：规则侧直接判 promo/noise，不等 AI
+  if (isRedPacketReferralPromo(title, summary)) {
+    kind = "noise";
+    obtain = "promo";
+  }
   // 实物福利必须是「能到店领到的实物福利」：好价（deal）和只撞上地点词的资讯/闲聊一律退回
   if (category === "offline" && !isOfflineWorthy(title, summary, kind)) {
     const again = classify(title, summary, { excludeCategories: ["offline"] });

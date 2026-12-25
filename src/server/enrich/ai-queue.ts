@@ -1,7 +1,7 @@
 import { getAiSettings, reviewItems, type AiVerdict } from "./ai-settings.ts";
 import { normalizeAiTags } from "./ai-settings.ts";
 import { dedupeKeptItemsWithAi } from "./ai-dedup.ts";
-import { demoteEditorialGoods, demoteOfflineCategory, enforceFreebieEvidence, FREEBIE_ONLY_SOURCES, isCategory, resolveKind, type ContentKind } from "./index.ts";
+import { applyPromoNoiseOverride, demoteEditorialGoods, demoteOfflineCategory, enforceFreebieEvidence, FREEBIE_ONLY_SOURCES, isCategory, resolveKind, type ContentKind } from "./index.ts";
 import { calibrateScoreByObtain, resolveDbMergeKey } from "./alias.ts";
 import type { RawItem } from "../collectors/types.ts";
 import { get, run } from "../db.ts";
@@ -191,9 +191,18 @@ function applyVerdictToItem(itemId: number, verdict: AiVerdict): AppliedVerdict 
       codes: parseCodes(cur?.codes),
       sourceId: cur?.source_id,
     });
-    const finalKind = evidenced.kind;
-    const finalObtain = evidenced.obtain === undefined ? effectiveObtain : evidenced.obtain;
+    let finalKind = evidenced.kind;
+    let finalObtain = evidenced.obtain === undefined ? effectiveObtain : evidenced.obtain;
     const finalCategoryHint = evidenced.category ?? rawCategory;
+    // 红包口令/扫码拉新硬保护：AI 误判 freebie 也强制落成 noise/promo
+    const promoGuard = applyPromoNoiseOverride(cur?.title ?? "", cur?.summary ?? "", {
+      kind: finalKind,
+      obtain: finalObtain,
+      keep: verdict.keep,
+    });
+    finalKind = promoGuard.kind;
+    finalObtain = promoGuard.obtain;
+    const verdictKeep = promoGuard.keep;
     // 资讯/水帖不许落进实物福利：AI 标错时统一降级到兜底分类
     const autoCategory = categoryForSource(cur.source_id, demoteEditorialGoods(
       demoteOfflineCategory(
@@ -206,7 +215,7 @@ function applyVerdictToItem(itemId: number, verdict: AiVerdict): AppliedVerdict 
       { title: cur?.title ?? "", summary: cur?.summary ?? "", obtain: finalObtain, price: cur?.price ?? null },
     ), hints);
     const { kind: effectiveKind, category: effectiveCategory } = applyManualClassification(itemId, autoCategory, finalKind);
-    const effectiveKeep = finalKind === "noise" ? false : verdict.keep;
+    const effectiveKeep = finalKind === "noise" ? false : verdictKeep;
     // AI 说是福利、证据里却没有任何可领取对象（领取动作/赠送/兑换码/权益/项目）时不上公开站：
     // 这正是「讨论帖判 freebie」那批幻觉的特征。进 review 等人工看一眼，不直接丢也不直接发。
     // 已有人工分类的条目以人工为准，不进队列。

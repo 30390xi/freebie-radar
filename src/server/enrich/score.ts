@@ -15,7 +15,7 @@
  */
 
 import { all } from "../db.ts";
-import { isNoiseTitle, URGENT } from "./noise.ts";
+import { isNoiseTitle, isRedPacketReferralPromo, URGENT } from "./noise.ts";
 
 /** 各维度权重，合计 1。改这里就是调口径。 */
 export const SCORE_WEIGHTS = {
@@ -180,12 +180,13 @@ export function penaltyFactor(title: string, summary = "", category?: string | n
     factor *= 0.55;
     notes.push("疑问/求助");
   }
-  // 「微信立减金 / 微信支付」不是加微引流；银行卡/支付分类下的「返现」也不是返利推广话术
   let lureText = `${title} ${summary}`.replace(/微信(?:立[减減]金|支付)/g, " ");
   if (category === "bankcard") lureText = lureText.replace(/返现/g, " ");
-  if (LURE_RE.test(lureText)) {
+  // 红包口令/扫码拉新是推广软文，不受 bankcard 返现豁免影响
+  const promoReferral = isRedPacketReferralPromo(title, summary);
+  if (promoReferral || LURE_RE.test(lureText)) {
     factor *= 0.6;
-    notes.push("引流话术");
+    notes.push(promoReferral ? "红包口令拉新推广" : "引流话术");
   }
   // 只有真给了标题才判断长度，未传 ctx 时不要凭空扣分
   if (title && title.trim().length < 6) {

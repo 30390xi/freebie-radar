@@ -293,16 +293,42 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
 
     // 折叠列表与计算「N 个来源」共用同一个分组聚类：徽标数字一定等于展开条数 + 1
     const clusterOf = createClusterScope();
-
     const seenClusters = new Set<string>();
-    const representatives: Array<{ row: ItemRow; dupCount: number }> = [];
+    const representatives: Array<{ row: ItemRow; dupCount: number; canonId: number | null }> = [];
     for (const r of candidates) {
-      const idx = clusterOf(r.kind, r.category);
-      const root = idx.rootOf(r.id);
-      const key = `${r.kind ?? ""}::${r.category ?? ""}::${root}`;
+      const canonId = r.canonical_id != null ? r.canonical_id : null;
+      let key: string;
+      let dupCount: number;
+      if (canonId != null) {
+        key = `canon:${canonId}`;
+        dupCount = 1; // 下面按簇批量统计后回填
+      } else {
+        const idx = clusterOf(r.kind, r.category);
+        const root = idx.rootOf(r.id);
+        key = `${r.kind ?? ""}::${r.category ?? ""}::${root}`;
+        dupCount = idx.sizeOf(root);
+      }
       if (seenClusters.has(key)) continue;
       seenClusters.add(key);
-      representatives.push({ row: r, dupCount: idx.sizeOf(root) });
+      representatives.push({ row: r, dupCount, canonId });
+    }
+    // 已入 canonical 簇的代表：一条走 idx_items_canonical_id 的批量 SQL 统计可见成员数（含跨 kind），
+    // 与 /api/items/:id/related 的展开口径保持一致
+    const canonIds = [...new Set(representatives.map((e) => e.canonId).filter((v): v is number => v != null))];
+    if (canonIds.length) {
+      const guestHidden = guestHiddenClause({ publicMode: scope.publicMode, userId: scope.userId }, "items.");
+      const counts = all<{ canonical_id: number; n: number }>(
+        `SELECT canonical_id, COUNT(*) AS n FROM items
+          WHERE status = 'active' AND deleted_at IS NULL AND canonical_id IN (${canonIds.map(() => "?").join(",")})` +
+          (guestHidden ? ` AND ${guestHidden.clause}` : "") +
+          " GROUP BY canonical_id",
+        ...canonIds,
+        ...(guestHidden?.params ?? []),
+      );
+      const countMap = new Map(counts.map((c) => [c.canonical_id, Number(c.n)]));
+      for (const e of representatives) {
+        if (e.canonId != null) e.dupCount = countMap.get(e.canonId) ?? 1;
+      }
     }
     if (timing) timing.dedupeMs = performance.now() - timing.start - timing.sqlMs;
 
@@ -358,13 +384,29 @@ const fetchLimit = Math.min(Math.max(offset + limit * 3, 240), 600);
 
     // 与列表的「N 个来源」用同一个池子：同 (kind, category) 分组的 active 条目。
     // 这样徽标数字一定等于展开条数 + 1；列表里那个数字就是这么算出来的。
-    const pool = loadClusterPool(self.kind, self.category, clusterSince());
-    const index = buildClusterIndex(pool);
-    const selfRoot = index.rootOf(id);
-    const memberIds = pool
-      .filter((r) => r.id !== id && index.rootOf(r.id) === selfRoot)
-      .map((r) => r.id)
-      .slice(0, 200);
+    // 已入 canonical 簇：直接按 canonical_id 取跨 kind 的可见成员（与列表 dupCount 同口径）；
+    // 未入簇保留原单池逻辑完全不变。
+    let memberIds: number[];
+    if (self.canonical_id != null) {
+      const rows = all<{ id: number }>(
+        `SELECT id FROM items
+          WHERE canonical_id = ? AND id != ? AND status = 'active' AND deleted_at IS NULL` +
+          (guest ? ` AND ${guest.clause}` : "") +
+          " ORDER BY score DESC, id ASC LIMIT 200",
+        self.canonical_id,
+        id,
+        ...(guest?.params ?? []),
+      );
+      memberIds = rows.map((r) => r.id);
+    } else {
+      const pool = loadClusterPool(self.kind, self.category, clusterSince());
+      const index = buildClusterIndex(pool);
+      const selfRoot = index.rootOf(id);
+      memberIds = pool
+        .filter((r) => r.id !== id && index.rootOf(r.id) === selfRoot)
+        .map((r) => r.id)
+        .slice(0, 200);
+    }
     if (!memberIds.length) return c.json({ items: [] });
 
     const placeholders = memberIds.map(() => "?").join(",");

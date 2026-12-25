@@ -48,6 +48,7 @@ const CN_FILLER_RE =
 
 function normalizeDedupSynonyms(title: string): string {
   return title
+    .replace(/e\s*宝/gi, "epic")
     .replace(/(?:哔哩哔哩|bilibili|小破站)/gi, "b站")
     .replace(/免费赠送|赠送/g, "送")
     .replace(/七天/g, "7天")
@@ -83,7 +84,9 @@ function extractLatinKey(text: string): string {
 
 function extractCjkFromBook(text: string): string {
   const withoutLatin = text.replace(/[A-Za-z][A-Za-z0-9:'!.-]*/g, " ");
-  const cleaned = withoutLatin.replace(/[^\u4e00-\u9fff\u3400-\u4dbf0-9]+/g, "").trim();
+  const cleaned = withoutLatin.replace(/[^一-鿿㐀-䶿0-9]+/g, "").trim();
+  // 《游戏Alpha》《游戏Beta》去掉英文后只剩通用词「游戏」，当 key 会把不同作品并成一簇
+  if (/^(?:游戏|免费|福利|活动|喜加一|限免|限时|领取|白嫖)+$/.test(cleaned)) return "";
   const cjkCount = (cleaned.match(CJK_RE) ?? []).length;
   return cjkCount >= 2 ? cleaned.slice(0, 40) : "";
 }
@@ -133,6 +136,35 @@ function findBookMatches(title: string): { inner: string; endIndex: number }[] {
 function hasBookTitle(title: string): boolean {
   return findBookMatches(title).length > 0;
 }
+/** 标题里《》内的作品名（跳过《AFF》这类标签）。 */
+export function extractBookNames(title: string): string[] {
+  return findBookMatches(title).map((m) => m.inner);
+}
+
+// 《》里除了作品名还有「《资讯》」「《预告》」「《福利》」这类栏目小标签，期数桥接时不算作品名。
+const ISSUE_BOOK_NOISE = new Set([
+  "aff", "noaff", "资讯", "预告", "福利", "羊毛", "限免", "限时免费", "免费", "免费领", "免费领取",
+  "喜加一", "白嫖", "活动", "教程", "攻略", "推荐", "公告", "置顶", "转载", "首发", "原创",
+  "求助", "讨论", "抽奖", "优惠", "epic", "steam", "gog",
+]);
+
+function issueBookNames(title: string): string[] {
+  return extractBookNames(title)
+    .map((s) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""))
+    .filter((s) => s.length >= 2 && !ISSUE_BOOK_NOISE.has(s));
+}
+
+/** 两边都有有效《》作品名且没有任何一对相等/互为子串时视为不同作品，禁止期数桥接。 */
+function issueBooksConflict(a: string[], b: string[]): boolean {
+  if (!a.length || !b.length) return false;
+  for (const x of a) {
+    for (const y of b) {
+      if (x === y || x.includes(y) || y.includes(x)) return false;
+    }
+  }
+  return true;
+}
+
 function cleanEnglishForMerge(raw: string): string {
   let s = raw
     .replace(/https?:\/\/\S+/gi, " ")
@@ -230,6 +262,58 @@ export function extractMergeKeys(title: string): string[] {
 export function mergeKey(title: string): string {
   return extractMergeKeys(title)[0] ?? "";
 }
+
+/** 平台别名归一：E宝 / E 宝 / Epic Games 等是同一个平台。 */
+const PLATFORM_BRAND_PATTERNS: Array<[RegExp, string]> = [
+  [/e\s*宝|epic(?:\s*games)?(?:\s*store)?|epic游戏商城|\begs\b/i, "epic"],
+  [/\bsteam\b|蒸汽平台/i, "steam"],
+  [/\bgog\b/i, "gog"],
+  [/\bxbox\b/i, "xbox"],
+  [/\bpsn\b|playstation/i, "psn"],
+  [/\bswitch\b|任天堂|nintendo/i, "switch"],
+  [/\bhumble\b/i, "humble"],
+  [/\bitch(?:\.io)?\b/i, "itch"],
+];
+
+export function extractPlatformBrands(title: string): Set<string> {
+  const out = new Set<string>();
+  if (!title) return out;
+  for (const [re, brand] of PLATFORM_BRAND_PATTERNS) {
+    if (re.test(title)) out.add(brand);
+  }
+  return out;
+}
+
+const CN_ISSUE_NUM: Record<string, number> = {
+  一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+  十一: 11, 十二: 12, 十三: 13, 十四: 14, 十五: 15, 十六: 16, 十七: 17, 十八: 18, 十九: 19, 二十: 20,
+};
+
+function parseIssueNumber(raw: string): number | null {
+  const t = raw.trim();
+  if (/^\d{1,2}$/.test(t)) {
+    const n = Number(t);
+    return n >= 1 && n <= 99 ? n : null;
+  }
+  return CN_ISSUE_NUM[t] ?? null;
+}
+
+// 「喜加一 / 喜+2」表示送几款游戏的数量而不是期数序号，纳入桥接会把不同游戏的喜加一误并，故不提取。
+// 只保留「第 N 款 / 第 N 天」：去掉「第 N 期 / 第 N 弹 / 第 N 波」和裸「#N」，
+// 因为期号（周报栏目）、话题号/楼层号噪声大，会把无关活动按同一序号硬串成一条糖葫芦。
+const ISSUE_INDEX_RE = /第\s*([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:款|天)/g;
+
+/** 期数序号特征 idx:N：第9款 / 第九款 / 第9天。 */
+export function extractIssueIndexes(title: string): Set<string> {
+  const out = new Set<string>();
+  if (!title) return out;
+  for (const m of title.matchAll(ISSUE_INDEX_RE)) {
+    const n = parseIssueNumber(m[1] ?? "");
+    if (n != null) out.add(`idx:${n}`);
+  }
+  return out;
+}
+
 
 const BANKCARD_ISSUER_PATTERNS: Array<[RegExp, string]> = [
   [/中[银銀]香港|\bbochk\b/i, "bochk"],
@@ -603,6 +687,7 @@ export class TitleDeduper<T extends DedupeEntry> {
     const byToken = new Map<string, number[]>();
     const tokensList: (Set<string> | null)[] = new Array(n).fill(null);
     const byTopicTok = new Map<string, number[]>();
+    const byIssue = new Map<string, number[]>();
     const topicProfiles: (TopicProfile | null)[] = new Array(n).fill(null);
 
     for (let i = 0; i < n; i += 1) {
@@ -645,6 +730,40 @@ export class TitleDeduper<T extends DedupeEntry> {
           list.push(i);
         } else {
           byKey.set(k, [i]);
+        }
+      }
+
+      // 平台别名 + 期数序号强桥接：E宝第9款《星之海》 <-> epic连送游戏第九款（纯标题无交集也能并）
+      // 只在标题恰好命中一个序号时才入表：同时提到两期（第8款回顾 + 第9款预告）的新闻若入表，
+      // 会成为桥节点把原本不相干的两期串成一条糖葫芦。
+      if (item.category === "game") {
+        const brands = extractPlatformBrands(item.title);
+        const idxs = extractIssueIndexes(item.title);
+        if (brands.size && idxs.size === 1) {
+          const itemBooks = issueBookNames(item.title);
+          for (const brand of brands) {
+            for (const idx of idxs) {
+              const key = `${brand}|${idx}`;
+              const list = byIssue.get(key);
+              if (!list) {
+                byIssue.set(key, [i]);
+                continue;
+              }
+              for (const prev of list) {
+                const other = allItems[prev]!;
+                if (other.category !== "game") continue;
+                // 跨年同序号不并：超过 14 天视为不同一期
+                if (other.publishedAt && item.publishedAt) {
+                  const gap = Math.abs(Date.parse(item.publishedAt) - Date.parse(other.publishedAt));
+                  if (Number.isFinite(gap) && gap > 14 * 86_400_000) continue;
+                }
+                // 两边都带《》作品名却不匹配时，同序号也只是不同作品（第 N 期栏目 / 排行榜 / 楼层号）
+                if (issueBooksConflict(itemBooks, issueBookNames(other.title))) continue;
+                this.union(prev, i);
+              }
+              list.push(i);
+            }
+          }
         }
       }
 

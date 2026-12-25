@@ -19,6 +19,20 @@ export function isNoiseTitle(title: string): boolean {
   return NOISE_TITLE.test(normalized);
 }
 
+/**
+ * 红包口令 / 扫码拉新推广软文：博主挂自己的支付宝/淘宝/京东口令或二维码赚佣金，
+ * 不是给用户发福利。命中后规则侧直接判 promo/noise，AI 误判 freebie 也要被硬校正回来。
+ */
+const RED_PACKET_SUBJECT_RE =
+  /(?:支付宝|淘宝|京东|拼多多|抖音|美团)[^，。！!；;\n]{0,8}红包|红包口令|吱口令|搜口令|天天领红包|扫码领红包/;
+const RED_PACKET_REFERRAL_CUE_RE =
+  /口令|扫码|扫一扫|复制(?:下面|下方|这段|此段|上面)|无套路|人均|每天(?:能|可|都)?领|每天一次|天天领|打开支付宝|搜索(?:口令|框)|加码|助力|拉新/;
+
+export function isRedPacketReferralPromo(title: string, summary = ""): boolean {
+  const text = `${title} ${summary}`;
+  return RED_PACKET_SUBJECT_RE.test(text) && RED_PACKET_REFERRAL_CUE_RE.test(text);
+}
+
 /** 仅用于纯白嫖严格模式下排除资讯/测评/普通涨降价（不作为全局入口拦截）。 */
 export const NON_FREEBIE_HINT =
   /盘点|评测|测评|涨价|降价|权益价|发布会|宣布|组建|规划|白皮书|开发者大会/i;
