@@ -14,6 +14,7 @@ import { SOURCE_LABEL, setSourceNames, sourceName } from "../lib/sourceNames.ts"
 import { getLang, setLang, t } from "../lib/i18n.ts";
 import { setPalette, setThemeMode } from "../lib/theme.ts";
 import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedItemsUrl, feedPolicyLabels, feedStateReady, filtersAfterPresetSwitch, inheritedFilterLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, presetAfterSave, readFeedState, requestPreset, resyncPreset, shouldFallbackPresetToAll, shouldResyncUrl, tabChannels, writeFeedSearch, type FeedState } from "../lib/feedQuery.ts";
+import { EXPOSURE_DWELL_MS, EXPOSURE_VISIBLE_THRESHOLD, createDwellExposureTracker } from "../lib/exposureObserver.ts";
 import { configurationBase, configurationScope, isHighlightTab, meUrl, readMeSection, readSearchState, readTab, readWorkspaceScope, resolveNavigationRoute, searchUrl, tabUrl, type MeSection, type Tab, type WorkspaceScope } from "../lib/navigation.ts";
 import { guestAddBlock, guestBatch, guestBlocks, guestPatch, importGuestToAccount, selectGuestItems, readGuest, writeGuest, useBootstrap, type GuestState } from "../lib/session.ts";
 import { closedCount, guestIdsParam, guestVisibleTotal, staleHiddenIds } from "../lib/guestFilter.ts";
@@ -730,12 +731,26 @@ export function useFeedController() {
       scheduleFlush();
     };
 
-    const onHidden = () => {
-      if (document.visibilityState === "hidden") flush(true);
+    let cancelDwell: () => void = () => {};
+    let reobserveVisible: () => void = () => {};
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        cancelDwell();
+        flush(true);
+      } else if (document.visibilityState === "visible") {
+        reobserveVisible();
+      }
     };
-    const onPageHide = () => flush(true);
-    document.addEventListener("visibilitychange", onHidden);
+    const onPageHide = () => {
+      cancelDwell();
+      flush(true);
+    };
+    const onPageShow = () => {
+      if (document.visibilityState !== "hidden") reobserveVisible();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
 
     // 上一个 effect 卸载时可能留下未发出的 pending（在途请求占着并发位没发出去），挂载即补一次调度。
     if (targetPending.size > 0) scheduleFlush(0);
@@ -745,33 +760,66 @@ export function useFeedController() {
       return () => {
         disposed = true;
         if (exposureFlushRef.current === kick) exposureFlushRef.current = null;
-        document.removeEventListener("visibilitychange", onHidden);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("pageshow", onPageShow);
         if (timer !== null) window.clearTimeout(timer);
         if (reportedExposuresRef.current === targetReported) flush(true);
       };
     }
 
-    const observer = new IntersectionObserver(
+    let observer: IntersectionObserver | null = null;
+    // 停留防抖：条目在视口露出 ≥35% 且连续停留满 700ms 才计入有效曝光，滤除快速滑屏噪音
+    const dwellTracker = createDwellExposureTracker<Element>({
+      dwellMs: EXPOSURE_DWELL_MS,
+      minRatio: EXPOSURE_VISIBLE_THRESHOLD,
+      isAlreadyHandled: (id) => targetReported.has(id) || targetPending.has(id) || targetInFlight.has(id),
+      onExpose: (id) => queueId(id),
+      onStopObserving: (target) => observer?.unobserve(target),
+    });
+    cancelDwell = () => dwellTracker.cancelAll();
+    reobserveVisible = () => {
+      if (disposed || !observer) return;
+      // 切后台/bfcache 恢复后露出比例未变，IntersectionObserver 不会自动重发回调；
+      // 对尚未处理的节点重新 observe 以开启新一轮 700ms 停留计时。
+      const currentNodes = container.querySelectorAll<HTMLElement>("[data-item-id]");
+      currentNodes.forEach((node) => {
+        const rawId = node.dataset.itemId;
+        const id = rawId ? Number(rawId) : NaN;
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        if (targetReported.has(id) || targetPending.has(id) || targetInFlight.has(id)) return;
+        observer!.unobserve(node);
+        observer!.observe(node);
+      });
+    };
+
+    observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const rawId = (entry.target as HTMLElement).dataset.itemId;
-          const id = rawId ? Number(rawId) : NaN;
-          queueId(id);
-          observer.unobserve(entry.target);
-        }
+        if (document.visibilityState === "hidden") return;
+        dwellTracker.handleEntries(
+          entries.map((entry) => {
+            const rawId = (entry.target as HTMLElement).dataset.itemId;
+            return {
+              target: entry.target,
+              id: rawId ? Number(rawId) : NaN,
+              isIntersecting: entry.isIntersecting,
+              intersectionRatio: entry.intersectionRatio,
+            };
+          }),
+        );
       },
-      { threshold: 0.35 },
+      { threshold: EXPOSURE_VISIBLE_THRESHOLD },
     );
     const nodes = container.querySelectorAll<HTMLElement>("[data-item-id]");
-    nodes.forEach((node) => observer.observe(node));
+    nodes.forEach((node) => observer!.observe(node));
     return () => {
       disposed = true;
+      dwellTracker.dispose();
       if (exposureFlushRef.current === kick) exposureFlushRef.current = null;
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", onHidden);
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       if (timer !== null) window.clearTimeout(timer);
       if (reportedExposuresRef.current === targetReported) flush(true);
     };
