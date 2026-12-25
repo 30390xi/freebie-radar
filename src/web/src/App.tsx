@@ -45,7 +45,7 @@ export function App() {
               const parent = tab === "me"
                 ? t("个人中心")
                 : isAdminArea
-                  ? (isPublicSite ? t("管理工作台") : t("站点设置"))
+                  ? t("管理后台")
                   : isHighlightTab(tab)
                     ? t("热点·精选")
                     : t("公开内容");
@@ -60,7 +60,7 @@ export function App() {
                   }[meSection]
                 : tab === "admin"
                   ? t("概览")
-                  : (tabs.find((item) => item.key === tab)?.label ?? t("设置"));
+                  : (tabs.find((item) => item.key === tab)?.label ?? t("管理后台"));
               const crumbs = formatBreadcrumb(parent, child);
               return (
                 <>
@@ -99,7 +99,7 @@ export function App() {
             <AdminStatusBar onLogout={() => setAdminAuthed(false)} />
           )}
           {isAdminArea && adminReady && (
-            <nav className="subnav-tabs no-scrollbar mb-4" aria-label={t("设置导航")}>
+            <nav className="subnav-tabs no-scrollbar mb-4" aria-label={t("管理导航")}>
               <button
                 type="button"
                 aria-current={tab === "admin" ? "page" : undefined}
@@ -139,6 +139,7 @@ export function App() {
             <AdminGate protectedMode={protectedMode} authChecked={authChecked} entryAllowed={adminEntryAllowed} onAuthChange={setAdminAuthed}>
               <AdminOverview
                 isPublicSite={isPublicSite}
+                adminConfigured={bootData?.adminConfigured !== false}
                 sources={sources.data?.sources ?? []}
                 stats={stats.data}
                 subscriptionsCount={subs.data?.subscriptions.length ?? 0}
@@ -159,19 +160,6 @@ export function App() {
           <span>{t("资源雷达 · 多源聚合 · 浏览筛选与通知配置独立")}</span>
           <div className="flex items-center gap-3">
             <a href={REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink-500 hover:text-accent" aria-label={t("GitHub 主仓库")}><Github size={12} /> GitHub</a>
-            {isPublicSite && (
-              <a
-                href="#admin"
-                data-tour="settings"
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleTab("admin");
-                }}
-                className="footer-admin-link inline-flex items-center text-[11px] text-ink-400 transition-colors hover:text-ink-700"
-              >
-                {adminReady ? t("管理工作台") : t("管理")}
-              </a>
-            )}
           </div>
           <span className="font-mono tabular-nums">
             {t("{active} 条在库 · {unread} 条未读", { active: stats.data?.totals.active ?? 0, unread: stats.data?.totals.unread ?? 0 })}

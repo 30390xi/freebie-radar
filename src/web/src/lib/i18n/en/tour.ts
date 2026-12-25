@@ -85,4 +85,6 @@ export const EN_TOUR: Record<string, string> = {
   "点下方按钮生成今日精选，会按照你在「推送规则」里设好的价格、分类与 AI 条件汇总。": "Click below to generate today's digest using the price, category, and AI filters from Push rules.",
   "站长尚未生成每日精选，可先回到资源流浏览最新收录。": "No daily digest has been generated yet. Return to the feed to browse recent items.",
   "会员": "membership",
+  "开始界面导览": "Start interface tour",
+  "需要了解各功能位置？点击下方「开始界面导览」。": "Want to see where each feature lives? Click “Start interface tour” below.",
 };

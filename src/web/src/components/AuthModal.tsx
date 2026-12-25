@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Github, KeyRound, Loader2, LogIn, Ticket, X } from "lucide-react";
+import { AlertTriangle, Github, KeyRound, Loader2, LogIn, ShieldCheck, Ticket, X } from "lucide-react";
 import type { Bootstrap } from "../lib/session.ts";
 import { t } from "../lib/i18n.ts";
 import { Dialog } from "./Dialog.tsx";
@@ -21,13 +21,17 @@ export const HASH_MESSAGES: Record<string, string> = {
 export function AuthModal({
   boot,
   initialHash,
+  adminReady,
   onClose,
   onDone,
+  onGoAdmin,
 }: {
   boot: Bootstrap;
   initialHash?: string | null;
+  adminReady: boolean;
   onClose: () => void;
   onDone: () => void;
+  onGoAdmin: (section?: "access" | "users") => void;
 }) {
   const [inviteMode, setInviteMode] = useState(initialHash === "invite-required");
   const [invite, setInvite] = useState("");
@@ -124,18 +128,22 @@ export function AuthModal({
     }
   };
 
+  const loginDisabled = !boot.loginEnabled;
+
   return (
-    <Dialog label={inviteMode ? t("输入邀请码完成注册") : t("登录资源雷达")} onClose={onClose} className="max-w-[420px]">
+    <Dialog label={loginDisabled ? t("当前未开启个人账号登录") : inviteMode ? t("输入邀请码完成注册") : t("登录资源雷达")} onClose={onClose} className="max-w-[420px]">
       <div className="sheet-enter panel w-full max-w-[420px] overflow-hidden">
         <div className="flex items-start justify-between gap-3 border-b border-ink-100 px-5 py-3.5">
           <div>
             <h2 className="text-[17px] font-semibold text-ink-950">
-              {inviteMode ? t("输入邀请码完成注册") : t("登录资源雷达")}
+              {loginDisabled ? t("当前未开启个人账号登录") : inviteMode ? t("输入邀请码完成注册") : t("登录资源雷达")}
             </h2>
             <p className="mt-0.5 text-[12px] text-ink-500">
-              {inviteMode
-                ? t("你的登录身份已验证，再填一枚邀请码即可开通账号")
-                : t("登录后可跨设备同步收藏与屏蔽，并绑定自己的 Telegram Bot")}
+              {loginDisabled
+                ? t("浏览公开资源无需登录")
+                : inviteMode
+                  ? t("你的登录身份已验证，再填一枚邀请码即可开通账号")
+                  : t("登录后可跨设备同步收藏与屏蔽，并绑定自己的 Telegram Bot")}
             </p>
           </div>
           <button
@@ -156,7 +164,37 @@ export function AuthModal({
             </div>
           )}
 
-          {inviteMode ? (
+          {loginDisabled ? (
+            <div className="space-y-3 rounded-lg border border-ink-200 bg-surface px-3.5 py-3">
+              <p className="text-[12px] leading-relaxed text-ink-600">
+                {t("开启个人账号后，可同步收藏与订阅、配置个人推送和 Bot Token；管理站点请使用左下角的「管理后台」（管理密码与个人账号相互独立）。")}
+              </p>
+              {adminReady ? (
+                <button
+                  type="button"
+                  onClick={() => onGoAdmin("access")}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-solid px-3 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0"
+                >
+                  <ShieldCheck size={14} />
+                  {t("前往开启登录")}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onGoAdmin()}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-solid px-3 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0"
+                  >
+                    <ShieldCheck size={14} />
+                    {t("我是站长，前往管理后台")}
+                  </button>
+                  <p className="text-[12px] leading-relaxed text-ink-500">
+                    {t("站长登录管理后台后，可在「权限与访问」开启登录并创建本地账号。")}
+                  </p>
+                </>
+              )}
+            </div>
+          ) : inviteMode ? (
             <>
               <label className="block">
                 <span className="text-[12px] font-medium text-ink-700">{t("邀请码")}</span>
@@ -251,7 +289,7 @@ export function AuthModal({
                   </button>
                   <p className="text-[11px] leading-relaxed text-ink-500">{t("本地账号由站长创建，本站不开放自助注册。")}</p>
                 </form>
-              ) : boot.loginEnabled ? (
+              ) : (
                 <>
                   {/* 只有邀请码注册时才显示补码输入；开放注册下这里是空噪声 */}
                   {boot.registrationMode === "invite" && (
@@ -290,10 +328,6 @@ export function AuthModal({
                     </p>
                   )}
                 </>
-              ) : (
-                <p className="rounded-md border border-ink-200 bg-surface-hover px-3 py-2 text-[12px] text-ink-600">
-                  {t("站点当前已关闭登录入口。已有登录态不受影响。")}
-                </p>
               )}
 
               {boot.devMockEnabled && (

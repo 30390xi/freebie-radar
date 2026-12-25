@@ -181,4 +181,15 @@ export const EN_MISC: Record<string, string> = {
   "确认删除 {n} 条？": "Confirm deleting {n}?",
   "批量操作失败，请重试": "Batch action failed, please try again",
   "选择规则：{name}": "Select rule: {name}",
+  // 登录弹窗：未开启个人账号登录时的状态卡
+  "当前未开启个人账号登录": "Personal account sign-in is currently off",
+  "浏览公开资源无需登录": "Public resources are browsable without signing in",
+  "开启个人账号后，可同步收藏与订阅、配置个人推送和 Bot Token；管理站点请使用左下角的「管理后台」（管理密码与个人账号相互独立）。":
+    "Once personal accounts are enabled you can sync stars and subscriptions and configure personal push and Bot tokens; use “Admin” at the bottom left to manage the site (the admin password is separate from personal accounts).",
+  "前往开启登录": "Enable sign-in",
+  "我是站长，前往管理后台": "I'm the site owner — open admin",
+  "站长登录管理后台后，可在「权限与访问」开启登录并创建本地账号。":
+    "After unlocking the admin console, enable sign-in and create local accounts under “Access & permissions”.",
+  // 用户管理：新建本地账号区块
+  "新建本地账号": "New local account",
 };

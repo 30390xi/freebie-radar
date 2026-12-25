@@ -29,7 +29,8 @@ function readInitialSiteSubTab(isPublicSite: boolean): SiteSubTab {
   const section = new URLSearchParams(q).get("section");
   if (section === "bot") return "bot";
   if (section === "announcements") return "announcements";
-  if (isPublicSite && (section === "users" || section === "invites")) return section;
+  if (section === "users" || section === "access") return section;
+  if (isPublicSite && section === "invites") return "invites";
   return "access";
 }
 
@@ -79,10 +80,20 @@ export function SiteAdminPanel({
   useEffect(() => stopPoll, [stopPoll]);
 
   useEffect(() => {
-    if (!isPublicSite && (subTab === "users" || subTab === "invites")) {
+    if (!isPublicSite && subTab === "invites") {
       setSubTab("access");
     }
   }, [isPublicSite, subTab]);
+
+  // 登录弹窗的「前往开启登录」在管理区已解锁时用事件直达子页签（不依赖重挂载）
+  useEffect(() => {
+    const onSection = (event: Event) => {
+      const section = (event as CustomEvent<string>).detail;
+      if (section === "access" || section === "users" || (isPublicSite && section === "invites")) setSubTab(section);
+    };
+    window.addEventListener("radar-site-section", onSection);
+    return () => window.removeEventListener("radar-site-section", onSection);
+  }, [isPublicSite]);
 
   const loadAll = useCallback(async () => {
     const [ov, inv, feed] = await Promise.all([
@@ -104,7 +115,6 @@ export function SiteAdminPanel({
 
   const usersReq = useRef(0);
   const fetchUsers = useCallback(async () => {
-    if (!isPublicSite) return;
     const seq = ++usersReq.current;
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(userPage * PAGE_SIZE) });
     const q = userQuery.trim();
@@ -117,13 +127,12 @@ export function SiteAdminPanel({
     if (seq !== usersReq.current) return;
     setUsers(data.users ?? []);
     setUserTotal(data.total ?? 0);
-  }, [isPublicSite, userPage, userQuery, userStatus, userProvider]);
+  }, [userPage, userQuery, userStatus, userProvider]);
 
   useEffect(() => {
-    if (!isPublicSite) return;
     const timer = setTimeout(() => void fetchUsers(), 250);
     return () => clearTimeout(timer);
-  }, [fetchUsers, isPublicSite]);
+  }, [fetchUsers]);
 
   const patchAccess = async (patch: Partial<Access>): Promise<Access | null> => {
     const res = await adminFetch("/api/admin/access", { method: "PATCH", headers: adminJsonHeaders(), body: JSON.stringify(patch) });
@@ -233,11 +242,9 @@ export function SiteAdminPanel({
 
   const tabItems: { key: SiteSubTab; label: string; icon: typeof ShieldCheck }[] = [
     { key: "access", label: t("访问控制"), icon: ShieldCheck },
+    { key: "users", label: t("用户 ({n})", { n: userTotal }), icon: Users },
     ...(isPublicSite
-      ? [
-          { key: "users" as const, label: t("用户 ({n})", { n: userTotal }), icon: Users },
-          { key: "invites" as const, label: t("邀请码 ({n})", { n: invites.length }), icon: Ticket },
-        ]
+      ? [{ key: "invites" as const, label: t("邀请码 ({n})", { n: invites.length }), icon: Ticket }]
       : []),
     { key: "bot", label: t("Bot 审计"), icon: Bot },
     { key: "announcements", label: t("公告与更新"), icon: Megaphone },
@@ -276,10 +283,11 @@ export function SiteAdminPanel({
           onSaveAccess={patchAccess}
           onFeedTokenChange={setFeedToken}
           onNotify={notify}
+          onOpenUsers={() => setSubTab("users")}
         />
       )}
 
-      {subTab === "users" && isPublicSite && (
+      {subTab === "users" && (
         <SiteUsersTab
           users={users}
           userTotal={userTotal}

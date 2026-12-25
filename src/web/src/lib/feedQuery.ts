@@ -20,6 +20,34 @@ export const DEFAULT_FEED_STATE: FeedState = {
   preset: "verified", search: "", source: "", categories: [], lang: "all", sort: "newest",
   range: "auto", priceCap: "auto", minScore: "all", obtain: "auto", kindFilter: "auto", unreadOnly: false,
 };
+
+/**
+ * 首次自然访问的频道回落：URL 未显式带 preset、仍停在默认频道、首次加载完成且 0 条，
+ * 而全站库里有数据时，自动落到「全部收录」。每页只跑一次（由调用方 ref 守卫）。
+ */
+export function shouldFallbackPresetToAll(input: {
+  explicitPreset: boolean;
+  tab: string;
+  preset: string;
+  defaultPreset: string;
+  feedReady: boolean;
+  loading: boolean;
+  error: string | null;
+  feedTotal: number;
+  libraryHasItems: boolean;
+  alreadyTried: boolean;
+}): boolean {
+  return !input.alreadyTried
+    && !input.explicitPreset
+    && input.tab === "feed"
+    && input.feedReady
+    && !input.loading
+    && !input.error
+    && input.preset === input.defaultPreset
+    && input.preset !== "all"
+    && input.feedTotal === 0
+    && input.libraryHasItems;
+}
 // 频道白名单不再手写：由 visibleChannels(channels) + FIXED_VIEW_KEYS 拼出，见 readFeedState。
 const FIELDS = { preset: "preset", search: "q", source: "source", lang: "filterLang", sort: "sort", range: "range", priceCap: "price", minScore: "score", obtain: "obtain", kindFilter: "kind" } as const;
 const DAYS: Record<string, number> = { "1d": 1, "3d": 3, "7d": 7, "30d": 30 };

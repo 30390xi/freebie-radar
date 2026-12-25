@@ -7,7 +7,6 @@ import {
   Radar,
   RefreshCw,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import { CompactRow, ItemCard } from "./ItemView.tsx";
 import { SlidingPill } from "./GlassEffects.tsx";
@@ -19,11 +18,11 @@ import { KIND_LABEL, KIND_ORDER, OBTAIN_HINT, categoriesForPreset, categoryLabel
 import { inheritedFilterLabels } from "../lib/feedQuery.ts";
 import { sourceName } from "../lib/sourceNames.ts";
 import type { FeedController } from "../hooks/useFeedController.ts";
-import { SetupChecklist, resolveChecklistRole, type ChecklistTarget } from "./SetupChecklist.tsx";
+import { SetupChecklist, SelfhostAdminHint, resolveChecklistRole, type ChecklistTarget } from "./SetupChecklist.tsx";
 
 /** 资源流工作区：频道栏、工具栏、筛选条、列表与空态。 */
 export function FeedWorkspace({ controller }: { controller: FeedController }) {
-  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, me, adminReady, handleTab, handleMeSection, presets, guestHidden, setWelcomeOpen, firstVisitNotice, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, closeWelcome, search, setSearch, setDebounced, source, setSourceDrawerOpen, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
+  const { tab, channels, channelsStatus, feedReady, detail, setDetail, setQuickBlock, setCmdOpen, activeIndex, setActiveIndex, relatedOpen, setRelatedOpen, relatedMap, channelRef, channelScroll, syncChannelScroll, retryChannels, channelTabs, bootData, me, isPublicSite, adminReady, handleTab, handleMeSection, presets, guestHidden, guest, guestMode, personalStateReady, personalSuspended, canLike, canPersonalize, search, setSearch, setDebounced, source, setSourceDrawerOpen, categories, setCategories, catOpen, setCatOpen, catRef, lang, setLang, sort, setSort, range, setRange, priceCap, setPriceCap, minScore, setMinScore, obtain, setObtain, kindFilter, setKindFilter, preset, setPreset, viewMode, showRowSummary, toggleRowSummary, personalSort, setPrefsOpen, togglePersonalSort, updateViewMode, unreadOnly, setUnreadOnly, mobileFilterBar, setMobileFilterBar, advancedFilters, setAdvancedFilters, copyCode, feedState, requestFeed, policyLabels, switchPreset, activeFilterCount, resetFilters, removeFilter, stats, items, closedResolved, feedListRef, patch, refreshAll, markVisibleRead, visible, feedTotal, pruneClosed, exportUrl } = controller;
   const checklistRole = bootData ? resolveChecklistRole({ siteMode: bootData.siteMode, adminReady, isAdmin: Boolean(bootData.isAdmin) }) : "reader";
   const handleChecklistAction = (target: ChecklistTarget) => {
     if (target === "channels") {
@@ -35,21 +34,19 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
       feedListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    if (target === "me-push") { handleMeSection("push"); handleTab("me"); return; }
-    if (target === "me-rss") { handleMeSection("rss"); handleTab("me"); return; }
-    if (target === "me-bot") { handleMeSection("bot"); handleTab("me"); return; }
+    if (target === "me-push") { handleMeSection("push"); return; }
+    if (target === "me-rss") { handleMeSection("rss"); return; }
+    if (target === "me-bot") { handleMeSection("bot"); return; }
     handleTab(target, {}, "site");
   };
+  const libraryHasItems = (stats.data?.totals.active ?? 0) > 0;
+  const browseAllButton = (
+    <button type="button" onClick={() => { resetFilters(); setPreset("all"); }} className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-4 py-2 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0">{t("浏览全部收录")}</button>
+  );
   return (
     <>
           {tab === "feed" && (
             <>
-              {firstVisitNotice && bootData && <section className="first-visit-notice" aria-label={t("站点公告")}>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-solid" aria-hidden="true" />
-                <h2 className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ink-700">{t(bootData.onboarding.title)}</h2>
-                <button type="button" className="scope-link shrink-0" onClick={() => setWelcomeOpen(true)}>{t("查看说明")}</button>
-                <button type="button" className="notice-dismiss" aria-label={t("收起站点公告")} onClick={closeWelcome}><X size={15} /></button>
-              </section>}
               {/* 频道行：桌面并入 24h / 导出 / 刷新，移动端并入筛选触发按钮 */}
               <div className="channel-bar flex items-stretch border-b border-ink-200 bg-surface">
                 <div className="relative flex min-w-0 flex-1 items-stretch">
@@ -430,7 +427,10 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                 />
 
               </div>
-              {bootData && bootData.onboarding?.enabled !== false && <SetupChecklist role={checklistRole} onAction={handleChecklistAction} />}
+              {bootData && bootData.onboarding?.enabled !== false && isPublicSite && checklistRole === "reader" && (
+                <SetupChecklist role="reader" userKey={String(me?.id ?? "guest")} onAction={handleChecklistAction} />
+              )}
+              {bootData && !isPublicSite && !adminReady && !me && !bootData.loginEnabled && <SelfhostAdminHint onOpenAdmin={() => handleTab("admin")} />}
               {activeFilterCount > 0 && !mobileFilterBar && <div className="flex items-center justify-between gap-3 border-b border-ink-100 bg-brand-subtle/40 px-3.5 py-2 text-[12px] sm:hidden">
                 <button type="button" onClick={() => setMobileFilterBar(true)} className="min-w-0 truncate text-ink-700">{t("已筛选 {n} 项", { n: activeFilterCount })}{source ? ` · ${sourceName(source)}` : ""}{categories.length ? ` · ${categories.map((cat) => t(categoryLabelForPreset(cat, preset, channels))).join("、")}` : ""} · {t("查看条件")}</button>
                 <button type="button" onClick={resetFilters} className="shrink-0 font-medium text-accent">{t("清除")}</button>
@@ -554,6 +554,7 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                   {/* 合规说明：当前频道里有对游客隐藏的分类（默认 pan/course），不再硬编码 preset==="pan" */}
                   {guestMode && guestHidden.length > 0 && categoriesForPreset(preset, channels).some((cat) => guestHidden.includes(cat)) && <p className="max-w-md text-[12px] leading-relaxed text-ink-500">{t("网盘与网课条目的可见范围由站点访问策略决定；第三方分享请核对来源与版权。")}</p>}
                   <div className="flex flex-wrap justify-center gap-2">
+                    {libraryHasItems && browseAllButton}
                     {search.trim() && (
                       <button type="button" onClick={() => { setSearch(""); setDebounced(""); }} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0">{t("清除搜索词")}</button>
                     )}
@@ -564,7 +565,7 @@ export function FeedWorkspace({ controller }: { controller: FeedController }) {
                     {preset === "hidden" && guestMode && guest.hidden.length > 0 && closedResolved && (
                       <button type="button" onClick={pruneClosed} className="inline-flex min-h-[44px] items-center rounded-md border border-ink-200 px-4 py-2 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0">{t("清理失效记录")}</button>
                     )}
-                    <button type="button" onClick={() => { resetFilters(); setPreset("all"); }} className="inline-flex min-h-[44px] items-center rounded-md bg-solid px-4 py-2 text-[12px] font-medium text-on-solid hover:bg-solid-hover sm:min-h-0">{t("浏览全部收录")}</button>
+                    {!libraryHasItems && browseAllButton}
                   </div>
                 </div>
               )}

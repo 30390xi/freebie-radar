@@ -12,7 +12,7 @@ export const ADMIN_ENTRIES = [
   { key: "push" as const, label: t("推送规则"), desc: t("推送时机、阈值、格式与免打扰"), icon: Zap },
   { key: "ai" as const, label: t("AI 引擎"), desc: t("规则初筛、审核模型、提示词与补审"), icon: Bot },
   { key: "ops" as const, label: t("数据源运维"), desc: t("采集开关、间隔、数据清理"), icon: Wrench },
-  { key: "site" as const, label: t("站点设置"), desc: t("访问权限、用户、公告与版本"), icon: Globe2 },
+  { key: "site" as const, label: t("权限与访问"), desc: t("访问权限、用户、公告与版本"), icon: Globe2 },
   { key: "bot" as const, label: t("Bot 接入"), desc: t("生成 token、选渠道与复制接入提示词"), icon: Code },
 ];
 

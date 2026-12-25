@@ -6,7 +6,7 @@ import type { AdminUser } from "./siteTypes.ts";
 
 const PAGE_SIZE = 50;
 
-/** 用户管理页签（仅 public 模式可见）：搜索筛选、分页、封禁/踢下线/删号/改密、创建本地账号。 */
+/** 用户管理页签（公开站与自建站均可用）：搜索筛选、分页、封禁/踢下线/删号/改密、创建本地账号。 */
 export function SiteUsersTab({
   users,
   userTotal,
@@ -67,7 +67,7 @@ export function SiteUsersTab({
           value={userQuery}
           onChange={(e) => { onQueryChange(e.target.value); onPageChange(0); }}
           placeholder={t("搜索用户名或昵称")}
-          className="w-[220px] rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent"
+          className="w-full rounded-lg border border-ink-200 bg-surface px-2.5 py-1.5 text-[12px] text-ink-950 outline-none focus:border-accent sm:w-[220px]"
         />
         <select
           value={userStatus}
@@ -152,7 +152,7 @@ export function SiteUsersTab({
                   onChange={(e) => setResetPass(e.target.value)}
                   placeholder={t("新密码（留空则生成一次性密码）")}
                   maxLength={128}
-                  className="w-[220px] rounded border border-ink-200 bg-surface px-2 py-1 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
+                  className="w-full rounded border border-ink-200 bg-surface px-2 py-1 font-mono text-[12px] text-ink-950 outline-none focus:border-accent sm:w-[220px]"
                 />
                 <label className="inline-flex items-center gap-1 text-[12px] text-ink-700">
                   <input type="checkbox" checked={resetRevoke} onChange={(e) => setResetRevoke(e.target.checked)} />
@@ -211,24 +211,25 @@ export function SiteUsersTab({
       </div>
 
       <div className="flex flex-wrap items-end gap-2 border-t border-ink-100 pt-3">
-        <label className="block">
+        <div className="w-full text-[13px] font-semibold text-ink-800">{t("新建本地账号")}</div>
+        <label className="block w-full sm:w-auto">
           <span className="block text-[12px] text-ink-600">{t("本地账号用户名")}</span>
           <input
             value={localName}
             onChange={(e) => setLocalName(e.target.value)}
             placeholder="member-01"
             maxLength={32}
-            className="mt-1 w-[160px] rounded-lg border border-ink-200 bg-surface px-2 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
+            className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent sm:w-[160px]"
           />
         </label>
-        <label className="block">
+        <label className="block w-full sm:w-auto">
           <span className="block text-[12px] text-ink-600">{t("初始密码")}</span>
           <input
             value={localPass}
             onChange={(e) => setLocalPass(e.target.value)}
             placeholder={t("至少 8 位")}
             maxLength={128}
-            className="mt-1 w-[180px] rounded-lg border border-ink-200 bg-surface px-2 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent"
+            className="mt-1 w-full rounded-lg border border-ink-200 bg-surface px-2 py-1.5 font-mono text-[12px] text-ink-950 outline-none focus:border-accent sm:w-[180px]"
           />
         </label>
         <button

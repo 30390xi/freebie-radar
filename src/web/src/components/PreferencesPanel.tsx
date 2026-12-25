@@ -353,7 +353,7 @@ export function PreferencesPanel({
               </button>
             </div>
 
-            <div className="max-h-[300px] divide-y divide-ink-100 overflow-y-auto rounded-lg border border-ink-200 bg-surface">
+            <div className={(compact ? "" : "max-h-[300px] overflow-y-auto ") + "divide-y divide-ink-100 rounded-lg border border-ink-200 bg-surface"}>
               {orderedCategories.length === 0 ? (
                 <div className="px-3 py-6 text-center text-[12px] text-ink-500">
                   {t("当前没有已微调或自动波动的分类，可切到「显示全部分类」调整。")}
@@ -412,8 +412,9 @@ export function PreferencesPanel({
                 })
               )}
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className={"prefs-actions flex flex-wrap items-center justify-between gap-2 " + (compact ? "" : "mt-2 pt-1")}>
               <button
                 type="button"
                 disabled={saving || (manualCount === 0 && Object.keys(data.manualOverrides).length === 0)}
@@ -431,7 +432,6 @@ export function PreferencesPanel({
                 {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} {t("保存微调")}
               </button>
             </div>
-          </div>
         </>
       ) : null}
     </section>

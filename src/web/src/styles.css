@@ -757,9 +757,6 @@ html[data-theme="dark"] .category-glyph {
 .scope-switch button:not(:disabled):hover { color: var(--color-ink-950); }
 .scope-link { min-height: 32px; padding: 4px 0; font-size: 12px; font-weight: 500; color: var(--color-accent); text-underline-offset: 3px; }
 .scope-link:hover { text-decoration: underline; }
-.first-visit-notice { display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; padding: 5px 24px; border-bottom: 1px solid var(--color-ink-200); background: var(--color-canvas); }
-.notice-dismiss { display: inline-flex; min-width: 32px; min-height: 32px; align-items: center; justify-content: center; border-radius: 6px; color: var(--color-ink-500); }
-.notice-dismiss:hover { background: var(--color-canvas-subtle); color: var(--color-ink-950); }
 [data-tour="toolbar"] { position: sticky; top: 0; z-index: 25; }
 .feed-toolbar { position: sticky; top: 0; z-index: 25; background: var(--color-surface); display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 24px; border-bottom: 1px solid var(--color-ink-200); color: var(--color-ink-500); }
 .feed-view-switch { display: inline-flex; min-height: 30px; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--color-ink-200); border-radius: 6px; background: var(--color-canvas); }
@@ -771,10 +768,11 @@ html[data-theme="dark"] .category-glyph {
 .feed-more > summary::-webkit-details-marker { display: none; }
 .feed-more[open] > summary { background: var(--color-canvas-subtle); color: var(--color-ink-950); }
 .appearance-popover { position: fixed; z-index: 60; width: 264px; padding: 8px 4px; border: 1px solid var(--color-ink-200); border-radius: 8px; background: var(--color-surface); box-shadow: var(--shadow-drawer); }
-.feed-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 140px; padding: 4px; border: 1px solid var(--color-ink-200); border-radius: 6px; background: var(--color-surface); box-shadow: var(--shadow-drawer); }
-.feed-more-menu button { display: flex; width: 100%; min-height: 32px; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 12px; color: var(--color-ink-700); text-align: left; }
+.feed-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: max-content; min-width: 172px; max-width: min(260px, calc(100vw - 24px)); padding: 4px; border: 1px solid var(--color-ink-200); border-radius: 6px; background: var(--color-surface); box-shadow: var(--shadow-drawer); }
+.feed-more-menu button { display: flex; width: 100%; min-height: 32px; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 12px; color: var(--color-ink-700); text-align: left; white-space: nowrap; }
 .feed-more-menu button:hover:not(:disabled) { background: var(--color-surface-hover); color: var(--color-ink-950); }
-.feed-more-menu a { display: flex; min-height: 32px; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 12px; color: var(--color-ink-700); }
+.feed-more-menu a { display: flex; width: 100%; min-height: 32px; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 12px; color: var(--color-ink-700); white-space: nowrap; }
+.feed-more-menu button svg, .feed-more-menu a svg { flex-shrink: 0; }
 .feed-more-menu a:hover { background: var(--color-surface-hover); color: var(--color-ink-950); }
 .feed-more-menu button[aria-pressed="true"] { color: var(--color-accent); font-weight: 600; }
 .feed-more-menu button:disabled { color: var(--color-ink-300); }
@@ -812,6 +810,22 @@ html[data-theme="dark"] .category-glyph {
 .filter-category .panel { max-width: calc(100vw - 32px); }
 .site-dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); inset: 0; margin: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--color-ink-900); }
 .site-dialog::backdrop { background: rgb(17 19 24 / .35); }
+/* 偏好弹窗：classic / liquid-glass 都保持纯色不透明底，内容在 section 内滚动，标题与关闭按钮吸顶 */
+.site-dialog.prefs-dialog { background: var(--color-surface); display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 32px); }
+html[data-palette="liquid-glass"] .site-dialog.prefs-dialog { background: var(--color-surface); }
+.site-dialog.prefs-dialog > section { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--color-surface); border-radius: inherit; padding: 1rem 1rem 0; }
+.site-dialog.prefs-dialog > section > div:first-child { position: sticky; top: -1rem; z-index: 5; background: var(--color-surface); margin: -1rem -1rem 0; padding: 1rem 1rem 0.75rem; border-bottom: 1px solid var(--color-ink-100); }
+.site-dialog.prefs-dialog .prefs-actions { position: sticky; bottom: 0; z-index: 5; background: var(--color-surface); margin: 0 -1rem; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--color-ink-100); }
+.site-dialog.prefs-dialog button[aria-label="关闭"],
+.site-dialog.prefs-dialog > section > div:first-child > button { width: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 640px) {
+  .site-dialog.prefs-dialog > section { padding: 1.25rem 1.25rem 0; }
+  .site-dialog.prefs-dialog > section > div:first-child { top: -1.25rem; margin: -1.25rem -1.25rem 0; padding: 1.25rem 1.25rem 0.875rem; }
+  .site-dialog.prefs-dialog .prefs-actions { margin: 0 -1.25rem; padding: 0.875rem 1.25rem calc(0.875rem + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 639px) {
+  .site-dialog.prefs-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 14px; }
+}
 /* 外部检索抽屉比默认弹窗宽：一条结果是「标题 + 站点/门槛标签」两行，520px 会挤成三行。
    注意 .site-dialog 是非 layer 样式，优先级高于 @layer utilities，所以宽度只能在这里覆盖。 */
 .site-dialog.site-dialog-wide { width: min(880px, calc(100vw - 32px)); }
@@ -835,14 +849,33 @@ html:not([data-palette="liquid-glass"]) :is(.workspace-rail, .feed-card, .highli
 }
 @media (max-width: 639px) {
   .admin-panel button, .admin-panel select, .admin-panel summary, .admin-entries button, .admin-overview-cards button { min-height: 44px; }
-  .first-visit-notice { padding: 7px 14px; gap: 8px; }
   .feed-toolbar { padding-inline: 14px; gap: 8px; }
   .channel-nav button { min-height: 44px; padding-inline: 10px; font-size: 12px; }
   .feed-view-switch button, .feed-rule-note summary, .feed-more > summary { min-height: 44px; }
   .feed-more > summary { width: 44px; height: 44px; }
-  .workspace-rail button, .workspace-rail nav button, .workspace-rail a, .channel-nav button, .feed-controls button, .feed-controls select, .scope-switch button, .scope-link, .notice-dismiss, .site-dialog button, .subnav-tabs button, .footer-admin-link { min-height: 44px; }
+  .workspace-rail button, .workspace-rail nav button, .workspace-rail a, .channel-nav button, .feed-controls button, .feed-controls select, .scope-switch button, .scope-link, .site-dialog button, .subnav-tabs button { min-height: 44px; }
   .workspace-rail .search-clear-btn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
   .workspace-rail .mobile-toolbar button, .workspace-rail .mobile-toolbar a, .workspace-rail .mobile-toolbar summary { width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-color: transparent; background: transparent; }
+  /* 下拉菜单项不能被顶栏 44×44 图标规则误伤：恢复整行宽度与单行文字 */
+  .workspace-rail .mobile-toolbar .feed-more-menu button,
+  .workspace-rail .mobile-toolbar .feed-more-menu a {
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    white-space: nowrap;
+    text-align: left;
+  }
+  .workspace-rail .mobile-toolbar .feed-more-menu button:hover:not(:disabled),
+  .workspace-rail .mobile-toolbar .feed-more-menu a:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-950);
+  }
   .workspace-rail .mobile-toolbar summary { border: 1px solid transparent; }
   .workspace-rail .mobile-toolbar button:hover, .workspace-rail .mobile-toolbar a:hover, .workspace-rail .mobile-toolbar summary:hover { background: var(--color-canvas-subtle); }
   .resource-row .row-actions button, .resource-row .row-actions a, .feed-card .card-actions > button, .feed-card .card-actions > a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
@@ -886,6 +919,10 @@ html[data-palette="liquid-glass"] .workspace-rail {
   backdrop-filter: blur(26px) saturate(1.5);
   border-color: var(--lg-hairline);
   box-shadow: inset -1px 0 0 var(--lg-hairline);
+}
+/* 磨砂轨道的 backdrop-filter 会建立层叠上下文；移动端让顶栏下拉菜单始终压在后续频道栏之上 */
+@media (max-width: 1023px) {
+  html[data-palette="liquid-glass"] .workspace-rail { position: relative; z-index: 30; }
 }
 
 html[data-palette="liquid-glass"] .channel-bar {
@@ -983,10 +1020,6 @@ html[data-palette="liquid-glass"] .feed-controls {
   border-bottom-color: var(--lg-hairline);
 }
 
-html[data-palette="liquid-glass"] .first-visit-notice {
-  background: var(--lg-glass-bar);
-  border-bottom-color: var(--lg-hairline);
-}
 
 html[data-palette="liquid-glass"][data-theme="light"] footer {
   background: oklch(1 0 0 / 0.48);
@@ -1291,7 +1324,6 @@ html[data-palette="liquid-glass"] .drawer-panel {
 }
 
 html[data-palette="liquid-glass"] .appearance-popover,
-html[data-palette="liquid-glass"] .feed-more-menu,
 html[data-palette="liquid-glass"] .feed-rule-note p,
 html[data-palette="liquid-glass"] .filter-category .panel,
 html[data-palette="liquid-glass"] .site-dialog .panel {
@@ -1300,6 +1332,13 @@ html[data-palette="liquid-glass"] .site-dialog .panel {
   border-radius: 14px;
   -webkit-backdrop-filter: blur(30px) saturate(1.55);
   backdrop-filter: blur(30px) saturate(1.55);
+  box-shadow: var(--lg-shadow-float);
+}
+/* 顶栏下拉菜单用实色底：玻璃半透明会透出下方列表文字 */
+html[data-palette="liquid-glass"] .feed-more-menu {
+  background: var(--color-surface);
+  border: 1px solid var(--color-ink-200);
+  border-radius: 14px;
   box-shadow: var(--lg-shadow-float);
 }
 

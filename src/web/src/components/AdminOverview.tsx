@@ -6,6 +6,7 @@ import type { Tab } from "../lib/navigation.ts";
 import { ADMIN_ENTRIES } from "../lib/shellConstants.ts";
 import type { AiPayload, PushPayload, Source, Stats } from "../types.ts";
 import { PageHeading } from "./PageHeading.tsx";
+import { AdminDeployChecklist } from "./AdminDeployChecklist.tsx";
 
 type PublicOverviewMeta = {
   users: number;
@@ -35,6 +36,7 @@ export function formatPushChannel(channel: string | undefined): string {
 /** 管理首页 #admin：4 张健康概览卡（点击直达对应子页）+ 快捷入口。 */
 export function AdminOverview({
   isPublicSite,
+  adminConfigured,
   sources,
   stats,
   subscriptionsCount,
@@ -42,6 +44,7 @@ export function AdminOverview({
   onNavigate,
 }: {
   isPublicSite: boolean;
+  adminConfigured: boolean;
   sources: Source[];
   stats: Stats | null;
   subscriptionsCount: number;
@@ -112,7 +115,7 @@ export function AdminOverview({
   return (
     <div className="admin-panel mx-auto max-w-[1160px] space-y-6">
       <PageHeading
-        title={isPublicSite ? t("管理工作台") : t("站点设置")}
+        title={t("管理后台")}
         description={
           isPublicSite
             ? t("查看数据源、AI 审核、推送投递与用户待处理状态，点击卡片直达对应配置页。")
@@ -137,6 +140,13 @@ export function AdminOverview({
         </div>
       )}
 
+      <AdminDeployChecklist
+        adminConfigured={adminConfigured}
+        sources={sources}
+        ai={ai}
+        push={push}
+        onNavigate={onNavigate}
+      />
       {/* 4 张健康概览卡 */}
       <section aria-label={t("健康概览")} className="admin-overview-cards grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <button
@@ -255,7 +265,7 @@ export function AdminOverview({
             <entry.icon size={16} className="text-accent" />
             <span className="text-[14px] font-semibold text-ink-950">{entry.label}</span>
             <span className="text-[12px] leading-relaxed text-ink-500">
-              {!isPublicSite && entry.key === "site" ? t("访问权限、公告与版本") : entry.desc}
+              {entry.desc}
             </span>
           </button>
         ))}

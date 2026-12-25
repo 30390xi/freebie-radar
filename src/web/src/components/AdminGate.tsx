@@ -11,7 +11,7 @@ export function AdminStatusBar({ onLogout }: { onLogout?: () => void }) {
   return (
     <div className="panel mb-3 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
       <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-600">
-        <ShieldCheck size={13} className="text-deal" /> {t("已登录管理区")}
+        <ShieldCheck size={13} className="text-deal" /> {t("已登录管理后台")}
       </span>
       <button
         type="button"
@@ -22,7 +22,7 @@ export function AdminStatusBar({ onLogout }: { onLogout?: () => void }) {
         }}
         className="text-[12px] font-medium text-accent hover:underline"
       >
-        {t("退出登录")}
+        {t("退出管理后台")}
       </button>
     </div>
   );
@@ -95,8 +95,8 @@ export function AdminGate({
             <Lock size={17} />
           </div>
           <div>
-            <h2 className="text-[14px] font-semibold text-ink-900">{t("管理区需要密码")}</h2>
-            <p className="flex items-center gap-1 text-[12px] text-ink-500">{t("在 .env 里设置的")} <code className="rounded bg-ink-100 px-1.5 py-0.5 font-mono text-[11px] text-ink-700">ADMIN_TOKEN</code></p>
+            <h2 className="text-[14px] font-semibold text-ink-900">{t("管理后台")}</h2>
+            <p className="text-[12px] text-ink-500">{t("输入部署时设置的管理密码（ADMIN_TOKEN）")}</p>
           </div>
         </div>
 
@@ -142,12 +142,12 @@ export function AdminGate({
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-solid px-3 py-2 text-[13px] font-medium text-on-solid hover:bg-solid-hover disabled:bg-ink-200 disabled:text-ink-500 disabled:hover:bg-ink-200"
           >
             {checking ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-            {t("进入管理区")}
+            {t("进入管理后台")}
           </button>
         </form>
 
         <p className="text-[12px] leading-relaxed text-ink-500">
-          {t("凭据仅保存在当前标签页；关闭后不会继续保存。资源流和每日精选无需管理密码。")}
+          {t("凭据仅保存在当前标签页；关闭后不会继续保存。浏览资源流无需管理密码。")}
         </p>
       </div>
     </div>

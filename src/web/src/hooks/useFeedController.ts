@@ -3,24 +3,22 @@ import {
   Activity,
   Flame,
   Globe,
-  Lock,
   Radar,
-  Settings,
+  Shield,
   User,
 } from "lucide-react";
 import { ADMIN_AUTH_EVENT, adminAuthHeaders, adminItemReadHeaders, adminReadHeaders, getToken, verifyToken } from "../lib/auth.ts";
 import { CHANNEL_ICONS, SECONDARY_VIEWS, fetchChannelsBounded, iconFor, type ChannelsPayload, type Preset } from "../lib/channels.ts";
-import { ADMIN_ENTRIES, TOUR_TARGET_WAIT_MS, readTourStorage } from "../lib/shellConstants.ts";
+import { ADMIN_ENTRIES } from "../lib/shellConstants.ts";
 import { SOURCE_LABEL, setSourceNames, sourceName } from "../lib/sourceNames.ts";
 import { getLang, setLang, t } from "../lib/i18n.ts";
 import { setPalette, setThemeMode } from "../lib/theme.ts";
-import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedItemsUrl, feedPolicyLabels, feedStateReady, filtersAfterPresetSwitch, inheritedFilterLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, presetAfterSave, readFeedState, requestPreset, resyncPreset, shouldResyncUrl, tabChannels, writeFeedSearch, type FeedState } from "../lib/feedQuery.ts";
+import { DEFAULT_FEED_STATE, buildFeedQuery, buildStatsQuery, countAdditionalFilters, feedItemsUrl, feedPolicyLabels, feedStateReady, filtersAfterPresetSwitch, inheritedFilterLabels, personalPreferencePaths, personalizeQueryFlag, personalStateAvailable, personalStateWritePath, presetAfterSave, readFeedState, requestPreset, resyncPreset, shouldFallbackPresetToAll, shouldResyncUrl, tabChannels, writeFeedSearch, type FeedState } from "../lib/feedQuery.ts";
 import { configurationBase, configurationScope, isHighlightTab, meUrl, readMeSection, readSearchState, readTab, readWorkspaceScope, resolveNavigationRoute, searchUrl, tabUrl, type MeSection, type Tab, type WorkspaceScope } from "../lib/navigation.ts";
 import { guestAddBlock, guestBatch, guestBlocks, guestPatch, importGuestToAccount, selectGuestItems, readGuest, writeGuest, useBootstrap, type GuestState } from "../lib/session.ts";
 import { closedCount, guestIdsParam, guestVisibleTotal, staleHiddenIds } from "../lib/guestFilter.ts";
 import { shouldShowLoginWall } from "../lib/loginWall.ts";
-import { applyTourStart, shouldAutoStartTour, tourCloseOutcome, tourSeen, tourSeenKey, tourSteps, type TourCloseReason } from "../lib/tour.ts";
-import { anyVisibleTourTarget } from "../lib/tourDom.ts";
+import { tourSteps, type TourCloseReason } from "../lib/tour.ts";
 import { DEFAULT_CHANNELS, FIXED_VIEW_KEYS, KIND_LABEL, KIND_ORDER, OBTAIN_HINT, OBTAIN_LABEL, SOURCE_GROUPS, categoriesForPreset, categoryLabelForPreset, formatInterval, groupOfSource, visibleChannels, type ChannelConfig, type ChannelLoadStatus } from "../lib/sources.ts";
 import type { CommandItem } from "../components/CommandPalette.tsx";
 import type { FilterKey } from "../components/ActiveFilters.tsx";
@@ -84,6 +82,9 @@ export function useFeedController() {
   // 首屏读取不解析未知 preset：频道配置回来之前，自定义频道不能被回落成第一个可见频道，
   // 否则回落值会写进 state 与地址栏，刷新后就永久丢了（见下方 feedReady 的整份重读）。
   const [initialFeed] = useState(() => readFeedState(typeof location === "undefined" ? "" : location.search, DEFAULT_CHANNELS, { resolveUnknownPreset: false }));
+  // 首访回落只看初始地址栏是否显式带 preset（之后地址栏会被同步写入默认 preset）。
+  const [initialPresetExplicit] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("preset"));
+  const fallbackPresetTriedRef = useRef(false);
   // 频道配置（站点设置里可改标签/收录分类/顺序/显隐）：运行时数据，拿不到之前不进就绪态
   const [channels, setChannels] = useState<ChannelConfig[]>(DEFAULT_CHANNELS);
   const [defaultChannels, setDefaultChannels] = useState<ChannelConfig[]>(DEFAULT_CHANNELS);
@@ -247,15 +248,9 @@ export function useFeedController() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authHash, setAuthHash] = useState<string | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
-  const [firstVisitNotice, setFirstVisitNotice] = useState(false);
   const [rssOpen, setRssOpen] = useState(false);
   /** 首次部署的聚光灯导览（独立于入站公告，见 lib/tour.ts） */
   const [tourOpen, setTourOpen] = useState(false);
-  /**
-   * 「这次会话里打开后判定为空计划」的内存标记（不写 localStorage）：只挡自动开始，
-   * 后台「查看导览」手动重放会把它清掉。用 ref 是因为它只影响后续判定，不需要触发渲染。
-   */
-  const tourSuppressedRef = useRef(false);
   const [guest, setGuest] = useState<GuestState>(() => readGuest());
 
   // 公开站未登录时，个人状态全部落 localStorage；登录后用 /api/me/* 云同步
@@ -273,71 +268,11 @@ export function useFeedController() {
   const canPersonalize = personalStateReady;
   const syncGuest = useCallback(() => setGuest(readGuest()), []);
 
-  // 入站公告按版本提示，不阻断首次浏览；完整说明由用户主动打开。
-  useEffect(() => {
-    if (!bootData?.onboarding?.enabled) return;
-    const key = "radar_onboarding_seen_v" + bootData.onboarding.version;
-    try {
-      if (!localStorage.getItem(key)) setFirstVisitNotice(true);
-    } catch {
-      setFirstVisitNotice(true);
-    }
-  }, [bootData?.onboarding?.enabled, bootData?.onboarding?.version]);
 
-  /**
-   * 首次部署自动开始聚光灯导览（独立的 seen 键，版本自增后所有人重看一次）。
-   * 公开站开了登录墙时不自动开始：访客只看得到登录页，频道/筛选这些目标根本不存在。
-   */
-  /**
-   * 首次部署自动开始聚光灯导览（独立的 seen 键，版本自增后所有人重看一次）。
-   *
-   * 判定顺序：手动重放 > 会话抑制 > 自动开始（见 lib/tour.ts 的 shouldAutoStartTour / applyTourStart）。
-   * 打开时机不再是固定 900ms，而是「等首屏出现第一个看得见的 [data-tour]」，最多等 3 秒：
-   * 固定延时在慢机器上会量到空页面，那时 TourOverlay 会把这次判成「没有目标」，反而更糟。
-   */
-  useEffect(() => {
-    const ob = bootData?.onboarding;
-    if (!bootData || !ob) return;
-    const seen = tourSeen(readTourStorage(), ob.tourVersion ?? 1);
-    const shouldStart = shouldAutoStartTour({
-      // 老数据没有这个字段 = 默认开启（与后端默认值一致）
-      tourEnabled: ob.tourEnabled !== false,
-      siteMode: bootData.siteMode,
-      // loginRequired 由登录墙那支改动引入（SITE_MODE=public + LOGIN_REQUIRED）。这里按可选字段读，
-      // 没合入时等于「没有登录墙」，行为就是现在的公开站；合并后可以直接换成 bootData.loginRequired。
-      loginRequired: Boolean((bootData as { loginRequired?: boolean }).loginRequired),
-      seen,
-      suppressed: tourSuppressedRef.current,
-    });
-    if (!shouldStart) return;
 
-    let cancelled = false;
-    let raf = 0;
-    const startedAt = performance.now();
-    const tick = () => {
-      if (cancelled) return;
-      const ready = anyVisibleTourTarget();
-      if (ready || performance.now() - startedAt > TOUR_TARGET_WAIT_MS) {
-        const next = applyTourStart(tourSuppressedRef.current, "auto");
-        if (next.open) setTourOpen(true);
-        return;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf);
-    };
-  }, [bootData]);
-
-  // 后台「查看导览」按钮触发：同一次会话里手动重放，不写 seen，并清掉会话抑制
+  // 「使用说明」→ 开始界面导览：只由用户手动触发，不自动弹出
   useEffect(() => {
-    const start = () => {
-      const next = applyTourStart(tourSuppressedRef.current, "manual");
-      tourSuppressedRef.current = next.suppressed;
-      if (next.open) setTourOpen(true);
-    };
+    const start = () => setTourOpen(true);
     window.addEventListener("radar-start-tour", start);
     return () => window.removeEventListener("radar-start-tour", start);
   }, []);
@@ -355,32 +290,11 @@ export function useFeedController() {
 
   const closeWelcome = useCallback(() => {
     setWelcomeOpen(false);
-    setFirstVisitNotice(false);
-    if (bootData?.onboarding) {
-      try {
-        localStorage.setItem("radar_onboarding_seen_v" + bootData.onboarding.version, "1");
-      } catch {
-        /* ignore */
-      }
-    }
-  }, [bootData?.onboarding]);
+  }, []);
 
-  const closeTour = useCallback((reason: TourCloseReason) => {
+  const closeTour = useCallback((_reason: TourCloseReason) => {
     setTourOpen(false);
-    const outcome = tourCloseOutcome(reason);
-    if (outcome.suppressSession) {
-      // 空计划：用户根本没看到导览，不能记 seen（否则以后再也不弹），只在本会话里抑制
-      tourSuppressedRef.current = true;
-    }
-    if (!outcome.seen) return;
-    const ob = bootData?.onboarding;
-    if (!ob) return;
-    try {
-      localStorage.setItem(tourSeenKey(ob.tourVersion ?? 1), "1");
-    } catch {
-      /* 隐私模式下写不进去，本次会话内不再自动重开即可 */
-    }
-  }, [bootData?.onboarding]);
+  }, []);
 
   const tourStepList = useMemo(() => tourSteps({ loggedIn: Boolean(me), admin: adminReady }), [adminReady, me]);
 
@@ -461,12 +375,13 @@ export function useFeedController() {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (cmdOpen || shortcutsOpen || detail || quickBlock || welcomeOpen || authOpen || rssOpen || tourOpen || sourceDrawerOpen || prefsOpen) return;
       e.preventDefault();
       searchRef.current?.focus();
     };
     window.addEventListener("keydown", onSlash);
     return () => window.removeEventListener("keydown", onSlash);
-  }, []);
+  }, [authOpen, cmdOpen, detail, prefsOpen, quickBlock, rssOpen, shortcutsOpen, sourceDrawerOpen, tourOpen, welcomeOpen]);
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -892,6 +807,7 @@ export function useFeedController() {
         setMeSection(readMeSection(location.hash));
         setWorkspaceScope(nextScope);
       }
+      setSearchSeed(readSearchState(location.hash));
       applyFeedState(next);
       closeOverlays();
     };
@@ -1022,6 +938,7 @@ export function useFeedController() {
       }
       // 写入落点必须与「读」一致，规则收在 lib/feedQuery.ts 里以便测试。
       const url = personalStateWritePath(Boolean(me)).item(id);
+      try {
       const res = await fetch(url, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
@@ -1050,6 +967,9 @@ export function useFeedController() {
           );
         }
       }
+      } catch {
+        notify(t("网络异常，操作未完成"));
+      }
     },
     [items, stats, detail, guestMode, me, syncGuest, notify, bootData, digestDetail, tab, adminGateActive, personalStateReady, detailPersonalSuffix, adminReady],
   );
@@ -1065,11 +985,17 @@ export function useFeedController() {
         return;
       }
       const ruleUrl = rulesBase + "/block-rules";
-      const res = await fetch(ruleUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pattern, mode, scope }),
-      });
+      let res: Response;
+      try {
+        res = await fetch(ruleUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pattern, mode, scope }),
+        });
+      } catch {
+        notify(t("网络异常，操作未完成"));
+        return;
+      }
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         notify(err.error ?? t("添加失败"));
@@ -1173,6 +1099,23 @@ export function useFeedController() {
   const feedTotal = guestMode
     ? guestVisibleTotal({ total: items.data?.total ?? 0, loaded: loadedItems.length, visible: visible.length })
     : items.data?.total ?? 0;
+  // 首次自然访问默认频道 0 条、库里有数据时自动落到「全部收录」；每页最多一次，尊重显式 ?preset=。
+  useEffect(() => {
+    if (!shouldFallbackPresetToAll({
+      explicitPreset: initialPresetExplicit,
+      tab,
+      preset,
+      defaultPreset: channelTabs[0]?.key ?? "verified",
+      feedReady,
+      loading: items.loading,
+      error: items.error,
+      feedTotal,
+      libraryHasItems: (stats.data?.totals.active ?? 0) > 0,
+      alreadyTried: fallbackPresetTriedRef.current,
+    })) return;
+    fallbackPresetTriedRef.current = true;
+    switchPreset("all", { keepFilters: true });
+  }, [initialPresetExplicit, tab, preset, channelTabs, feedReady, items.loading, items.error, feedTotal, stats.data?.totals.active, switchPreset]);
   /** 「清理失效记录」只清掉 guest.hidden 里服务端解析不出来的 id，收藏 / 已读一概不动。 */
   const pruneClosed = useCallback(() => {
     // 只按「已关闭」列表那次请求判失效：它按 ?ids= 问了本地前 GUEST_IDS_MAX 条，
@@ -1215,7 +1158,7 @@ export function useFeedController() {
       label: entry.key === "rules" ? t("全站订阅与屏蔽") : entry.key === "push" ? t("全站推送规则") : entry.label,
       badge: entry.key === "rules" ? blockRules.data?.rules.length : entry.key === "push" ? push.data?.stats.queued : undefined,
     })) : []),
-    { key: "admin" as const, label: isPublicSite ? t("管理工作台") : t("设置"), icon: isPublicSite ? Lock : Settings },
+    { key: "admin" as const, label: t("管理后台"), icon: Shield },
   ];
   const navigationGroup = (key: Tab) => key === "me" ? t("个人空间") : t("站点管理");
 
@@ -1287,7 +1230,7 @@ export function useFeedController() {
     if (wallScreen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        if (authOpen || rssOpen || welcomeOpen || quickBlock || tourOpen) return;
+        if (authOpen || rssOpen || welcomeOpen || quickBlock || tourOpen || sourceDrawerOpen || prefsOpen) return;
         e.preventDefault();
         setShortcutsOpen(false);
         setDetail(null);
@@ -1297,7 +1240,7 @@ export function useFeedController() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (cmdOpen || shortcutsOpen || detail || quickBlock || welcomeOpen || authOpen || rssOpen || tourOpen) return;
+      if (cmdOpen || shortcutsOpen || detail || quickBlock || welcomeOpen || authOpen || rssOpen || tourOpen || sourceDrawerOpen || prefsOpen) return;
       if (e.key === "?") {
         e.preventDefault();
         setShortcutsOpen(true);
@@ -1349,7 +1292,7 @@ export function useFeedController() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeIndex, authOpen, canLike, cmdOpen, copyCode, detail, patch, quickBlock, rssOpen, shortcutsOpen, tab, tourOpen, viewMode, visible, wallScreen, welcomeOpen]);
+  }, [activeIndex, authOpen, canLike, cmdOpen, copyCode, detail, patch, prefsOpen, quickBlock, rssOpen, shortcutsOpen, sourceDrawerOpen, tab, tourOpen, viewMode, visible, wallScreen, welcomeOpen]);
 
   const commandList = useMemo<CommandItem[]>(() => {
     if (!cmdOpen) return [];
@@ -1496,13 +1439,10 @@ export function useFeedController() {
     setAuthHash,
     welcomeOpen,
     setWelcomeOpen,
-    firstVisitNotice,
-    setFirstVisitNotice,
     rssOpen,
     setRssOpen,
     tourOpen,
     setTourOpen,
-    tourSuppressedRef,
     guest,
     setGuest,
     guestMode,

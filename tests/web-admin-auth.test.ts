@@ -289,7 +289,7 @@ test("AdminGate 状态条提升到所有 ADMIN_TABS 顶层，不再只在 AdminG
     /\{\(ADMIN_TABS\.has\(tab\) \|\| tab === "admin"\) && protectedMode && adminReady && \(\s*<AdminStatusBar onLogout=\{\(\) => setAdminAuthed\(false\)\} \/>/,
   );
   assert.match(gate, /export function AdminStatusBar/);
-  assert.equal((gate.match(/已登录管理区/g) ?? []).length, 1, "状态条只定义一次，AdminGate 内不再重复渲染");
+  assert.equal((gate.match(/已登录管理后台/g) ?? []).length, 1, "状态条只定义一次，AdminGate 内不再重复渲染");
   assert.match(gate, /window\.dispatchEvent\(new CustomEvent\(ADMIN_AUTH_EVENT, \{ detail: "logout" \}\)\)/);
 });
 

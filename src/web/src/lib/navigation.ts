@@ -14,7 +14,7 @@ export const ME_SECTIONS = ["account", "rules", "push", "bot", "rss", "appearanc
 export type MeSection = typeof ME_SECTIONS[number];
 
 function rawHashSlug(hash: string): string {
-  return hash.replace(/^#/, "").split("?")[0] ?? "";
+  return hash.replace(/^#/, "").replace(/^\//, "").split("?")[0] ?? "";
 }
 
 export function readTab(hash: string): Tab {
@@ -26,7 +26,7 @@ export function readTab(hash: string): Tab {
 }
 
 export function readMeSection(hash: string): MeSection {
-  const clean = hash.replace(/^#/, "");
+  const clean = hash.replace(/^#/, "").replace(/^\//, "");
   const slug = clean.split("?")[0] ?? "";
   if (slug.startsWith("me/")) {
     const sub = slug.slice(3);
@@ -92,7 +92,8 @@ const LEGACY_ME_HASH: Record<string, MeSection> = {
   "me/appearance": "appearance",
 };
 
-const SITE_ONLY_SECTIONS = new Set(["users", "invites"]);
+// 自建站「用户」页签已开放（本地账号由站长创建），只有公开站专用的邀请码仍收敛回 #site
+const SITE_ONLY_SECTIONS = new Set(["invites"]);
 
 /**
  * 统一路由守卫与旧 hash 映射（需在 siteMode 与 authChecked 就绪后执行）：
@@ -108,7 +109,7 @@ export function resolveNavigationRoute(input: {
   adminReady: boolean;
   workspaceScope: WorkspaceScope;
 }): { tab: Tab; meSection?: MeSection; workspaceScope?: WorkspaceScope; redirectUrl?: string } | null {
-  const clean = input.hash.replace(/^#/, "");
+  const clean = input.hash.replace(/^#/, "").replace(/^\//, "");
   const slug = clean.split("?")[0] ?? "";
   const query = clean.includes("?") ? clean.slice(clean.indexOf("?") + 1) : "";
   const hashParams = new URLSearchParams(query);

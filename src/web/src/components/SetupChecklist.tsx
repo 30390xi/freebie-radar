@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronUp, ListChecks, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ListChecks, Shield, X } from "lucide-react";
 import { t } from "../lib/i18n.ts";
 
 export type ChecklistRole = "selfhost_admin" | "public_admin" | "reader";
@@ -36,7 +36,7 @@ export type ChecklistState = {
 
 export const EMPTY_CHECKLIST_STATE: ChecklistState = {
   done: [],
-  collapsed: false,
+  collapsed: true,
   dismissed: false,
 };
 
@@ -50,8 +50,8 @@ export function resolveChecklistRole(input: {
   return input.siteMode === "selfhost" ? "selfhost_admin" : "public_admin";
 }
 
-export function checklistStorageKey(role: ChecklistRole): string {
-  return `radar_setup_checklist_v1_${role}`;
+export function checklistStorageKey(role: ChecklistRole, userKey: string): string {
+  return `radar_setup_checklist_v2_${userKey}_${role}`;
 }
 
 export function checklistSteps(role: ChecklistRole): ChecklistStep[] {
@@ -134,10 +134,11 @@ export function shouldShowChecklist(role: ChecklistRole, state: ChecklistState):
 export function readChecklistState(
   storage: Pick<Storage, "getItem"> | null | undefined,
   role: ChecklistRole,
+  userKey: string,
 ): ChecklistState {
   if (!storage) return EMPTY_CHECKLIST_STATE;
   try {
-    const raw = storage.getItem(checklistStorageKey(role));
+    const raw = storage.getItem(checklistStorageKey(role, userKey));
     if (!raw) return EMPTY_CHECKLIST_STATE;
     const parsed = JSON.parse(raw) as Partial<ChecklistState>;
     const validIds = new Set(checklistSteps(role).map((s) => s.id));
@@ -157,11 +158,12 @@ export function readChecklistState(
 export function writeChecklistState(
   storage: Pick<Storage, "setItem"> | null | undefined,
   role: ChecklistRole,
+  userKey: string,
   state: ChecklistState,
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(checklistStorageKey(role), JSON.stringify(state));
+    storage.setItem(checklistStorageKey(role, userKey), JSON.stringify(state));
   } catch {
     /* 隐私模式下写入失败不影响当次使用 */
   }
@@ -178,18 +180,20 @@ function browserStorage(): Storage | null {
 /** 按角色/站点形态隔离的轻量任务型新手清单：可勾选、可折叠、完成即消失。 */
 export function SetupChecklist({
   role,
+  userKey,
   onAction,
 }: {
   role: ChecklistRole;
+  userKey: string;
   onAction: (target: ChecklistTarget) => void;
 }) {
   const [state, setState] = useState<ChecklistState>(() =>
-    readChecklistState(browserStorage(), role),
+    readChecklistState(browserStorage(), role, userKey),
   );
 
   useEffect(() => {
-    setState(readChecklistState(browserStorage(), role));
-  }, [role]);
+    setState(readChecklistState(browserStorage(), role, userKey));
+  }, [role, userKey]);
 
   if (!shouldShowChecklist(role, state)) return null;
 
@@ -200,7 +204,7 @@ export function SetupChecklist({
 
   const update = (next: ChecklistState) => {
     setState(next);
-    writeChecklistState(browserStorage(), role, next);
+    writeChecklistState(browserStorage(), role, userKey, next);
   };
 
   const toggleStep = (id: string) => {
@@ -313,6 +317,55 @@ export function SetupChecklist({
           })}
         </ol>
       )}
+    </section>
+  );
+}
+
+const SELFHOST_HINT_KEY = "radar_selfhost_admin_hint_dismissed_v1";
+
+/** 自建站未解锁管理区时的单行提示条：不占屏、不弹窗，关闭后不再显示。 */
+export function SelfhostAdminHint({ onOpenAdmin }: { onOpenAdmin: () => void }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return browserStorage()?.getItem(SELFHOST_HINT_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed) return null;
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      browserStorage()?.setItem(SELFHOST_HINT_KEY, "1");
+    } catch {
+      /* 隐私模式下写入失败不影响当次使用 */
+    }
+  };
+  return (
+    <section
+      aria-label={t("站长提示")}
+      className="flex flex-wrap items-center gap-2 border-b border-ink-200 bg-canvas px-3.5 py-2 sm:px-6"
+    >
+      <Shield size={14} className="shrink-0 text-accent" aria-hidden="true" />
+      <span className="min-w-0 flex-1 text-[12px] text-ink-600">
+        {t("站长首次使用？进入管理后台检查数据源与管理密码")}
+      </span>
+      <button
+        type="button"
+        onClick={onOpenAdmin}
+        className="inline-flex min-h-[44px] shrink-0 items-center rounded-md bg-solid px-2.5 text-[12px] font-medium text-on-solid transition-colors hover:bg-solid-hover sm:min-h-0 sm:py-1"
+      >
+        {t("前往管理后台")}
+      </button>
+      <button
+        type="button"
+        onClick={dismiss}
+        aria-label={t("不再显示站长提示")}
+        title={t("不再显示")}
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-ink-400 transition-colors hover:bg-surface-hover hover:text-ink-900 sm:min-h-0 sm:min-w-0 sm:p-1"
+      >
+        <X size={14} aria-hidden="true" />
+      </button>
     </section>
   );
 }

@@ -68,7 +68,7 @@ export function WelcomeModal({
         <div className="max-h-[55vh] space-y-3.5 overflow-auto px-5 py-4">
           {renderOnboardingBlocks(t(ob.content))}
           <p className="border-t border-ink-100 pt-3 text-[12px] leading-[1.65] text-ink-500">
-            {t("常用引导已收拢为页面顶部的可折叠上手清单；需要分步指引可点下方「再看一次」。")}
+            {t("需要了解各功能位置？点击下方「开始界面导览」。")}
           </p>
         </div>
 
@@ -79,7 +79,7 @@ export function WelcomeModal({
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-ink-200 bg-surface px-3 text-[12px] font-medium text-ink-700 hover:bg-ink-100 sm:min-h-0 sm:py-1.5"
           >
             <Compass size={13} aria-hidden="true" />
-            {t("再看一次")}
+            {t("开始界面导览")}
           </button>
           <div className="flex items-center gap-2">
             {boot.loginEnabled && !boot.user && (

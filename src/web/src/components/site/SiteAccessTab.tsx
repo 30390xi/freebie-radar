@@ -12,6 +12,7 @@ export function SiteAccessTab({
   feedToken,
   busy,
   channelsSlot,
+  onOpenUsers,
   onSaveAccess,
   onFeedTokenChange,
   onNotify,
@@ -21,6 +22,7 @@ export function SiteAccessTab({
   feedToken: FeedToken | null;
   busy: string | null;
   channelsSlot?: ReactNode;
+  onOpenUsers?: () => void;
   onSaveAccess: (patch: Partial<Access>) => Promise<Access | null>;
   onFeedTokenChange: (next: FeedToken) => void;
   onNotify: (msg: string) => void;
@@ -101,15 +103,32 @@ export function SiteAccessTab({
           <div className="text-[12px] text-ink-500">{t("加载中…")}</div>
         ) : (
           <div className="space-y-2.5">
-            <label className="flex items-center justify-between gap-2 rounded-lg bg-canvas px-3.5 py-2.5 text-[12px] text-ink-800">
-              <span>{t("开放登录入口")}</span>
+            <label className="flex items-start justify-between gap-2 rounded-lg bg-canvas px-3.5 py-2.5 text-[12px] text-ink-800">
+              <span className="min-w-0 space-y-1">
+                <span className="block">{t("开放登录入口")}</span>
+                <span className="block text-[11px] leading-relaxed text-ink-500">
+                  {t("开启后左上角「登录」可用，支持 OAuth 或本地账号密码登录（同步偏好、个人推送与 Bot Token）；关闭时访客直接浏览无需登录，不影响管理后台。")}
+                </span>
+              </span>
               <input
                 type="checkbox"
                 checked={draft.loginEnabled}
                 onChange={(e) => setDraft({ ...draft, loginEnabled: e.target.checked })}
-                className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
               />
             </label>
+            {draft.loginEnabled && onOpenUsers && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-200 bg-surface px-3.5 py-2.5 text-[12px]">
+                <span className="text-ink-600">{t("本地账号由站长创建和管理；开启登录后需在此新建账号才能密码登录")}</span>
+                <button
+                  type="button"
+                  onClick={onOpenUsers}
+                  className="rounded-md border border-ink-200 bg-surface px-2.5 py-1 text-[12px] font-medium text-ink-700 hover:bg-ink-100"
+                >
+                  {t("管理用户 / 新建账号 →")}
+                </button>
+              </div>
+            )}
             <label className="flex items-center justify-between gap-2 rounded-lg bg-canvas px-3.5 py-2.5 text-[12px] text-ink-800">
               <span>{t("关闭登录时同步暂停个人端（维护模式）")}</span>
               <input

@@ -33,10 +33,12 @@ test("PR-10 SetupChecklist：按角色/站点形态隔离 localStorage 键并区
   assert.equal(mod.resolveChecklistRole({ siteMode: "selfhost", adminReady: false }), "reader");
 
   const keys = [
-    mod.checklistStorageKey("reader"),
-    mod.checklistStorageKey("selfhost_admin"),
-    mod.checklistStorageKey("public_admin"),
+    mod.checklistStorageKey("reader", "guest"),
+    mod.checklistStorageKey("selfhost_admin", "guest"),
+    mod.checklistStorageKey("public_admin", "guest"),
   ];
+  assert.equal(mod.checklistStorageKey("reader", "u42"), "radar_setup_checklist_v2_u42_reader");
+  assert.notEqual(mod.checklistStorageKey("reader", "u1"), mod.checklistStorageKey("reader", "u2"), "键必须按用户隔离");
   assert.equal(new Set(keys).size, 3, "三种角色必须使用彼此独立的 localStorage 键");
 
   const readerSteps = mod.checklistSteps("reader");
@@ -60,14 +62,15 @@ test("PR-10 SetupChecklist：持久化隔离、折叠与全部完成即消失", 
   )) as typeof import("../src/web/src/components/SetupChecklist.tsx");
 
   const storage = makeMemoryStorage();
-  mod.writeChecklistState(storage, "reader", {
+  mod.writeChecklistState(storage, "reader", "u1", {
     done: ["channels", "invalid-id"],
     collapsed: true,
     dismissed: false,
   });
-  const readerState = mod.readChecklistState(storage, "reader");
+  const readerState = mod.readChecklistState(storage, "reader", "u1");
+  assert.deepEqual(mod.readChecklistState(storage, "reader", "u2"), mod.EMPTY_CHECKLIST_STATE, "不同用户不得继承清单状态");
   assert.deepEqual(readerState, { done: ["channels"], collapsed: true, dismissed: false });
-  assert.deepEqual(mod.readChecklistState(storage, "selfhost_admin"), mod.EMPTY_CHECKLIST_STATE);
+  assert.deepEqual(mod.readChecklistState(storage, "selfhost_admin", "u1"), mod.EMPTY_CHECKLIST_STATE);
   assert.equal(mod.shouldShowChecklist("reader", readerState), true);
 
   const allReaderDone = {
@@ -80,14 +83,14 @@ test("PR-10 SetupChecklist：持久化隔离、折叠与全部完成即消失", 
   assert.equal(mod.shouldShowChecklist("public_admin", { done: [], collapsed: false, dismissed: true }), false);
 });
 
-test("PR-10 DraftSaveBar 移动端 44px、WelcomeModal 精简且保留 TourOverlay 再看一次", () => {
+test("PR-10 DraftSaveBar 移动端 44px、WelcomeModal 精简且保留 TourOverlay 开始界面导览", () => {
   const draftBar = readWeb("components/DraftSaveBar.tsx");
   assert.ok(!draftBar.includes("min-h-[36px]"), "DraftSaveBar 不得残留 min-h-[36px]");
   assert.equal((draftBar.match(/min-h-\[44px\]/g) ?? []).length >= 2, true);
 
   const welcome = readWeb("components/WelcomeModal.tsx");
   assert.ok(welcome.includes('radar-start-tour'), "WelcomeModal 必须保留 TourOverlay 重放入口");
-  assert.ok(welcome.includes("再看一次"));
+  assert.ok(welcome.includes("开始界面导览"));
   assert.ok(!welcome.includes("showGuideCards"), "WelcomeModal 应精简掉默认堆砌的大段引导卡片");
 
   const modalHost = readWeb("components/ModalHost.tsx");
