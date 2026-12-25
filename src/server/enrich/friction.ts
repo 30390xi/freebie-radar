@@ -24,10 +24,17 @@ const POS_CARD_RE = new RegExp(
   "i",
 );
 
-const NEG_AUTO_RENEW_RE =
-  /(?:不会|无需担心|没有|无|不)\s*(?:自动续费|自动扣费|自动扣款|自动转付费|到期自动扣)|(?:可|支持)?随时取消(?:自动)?续费|\bno\s+auto[\s-]?renew(?:al)?\b|\bdoes\s+not\s+auto[\s-]?renew\b/gi;
+// 「可/支持随时取消(自动)续费」只是否定/安抚话术，但同一分句若紧跟真实扣费语义
+// （如「可随时取消自动续费但开通即扣款」）就不能剥离，否则会把「自动续费」一起洗白；
+// 跨逗号/句号等分句边界的扣费描述由 POS_AUTO_RENEW_RE 的「开通即扣款」等规则兜底。
+const CANCEL_ANYTIME_NEG =
+  `(?:可|支持)?随时取消(?:自动)?续费(?![^，。；;、,.!！?？\\n]{0,24}(?:(?<![不无免未])扣(?:款|费)|(?<!不)自动(?:扣|续)|收费))`;
+const NEG_AUTO_RENEW_RE = new RegExp(
+  `(?:不会|无需担心|没有|无|不)\\s*(?:自动续费|自动扣费|自动扣款|自动转付费|到期自动扣)|${CANCEL_ANYTIME_NEG}|\\bno\\s+auto[\\s-]?renew(?:al)?\\b|\\bdoes\\s+not\\s+auto[\\s-]?renew\\b`,
+  "gi",
+);
 const POS_AUTO_RENEW_RE =
-  /自动续费|自动扣费|自动扣款|自动转付费|到期自动(?:扣|续)|记得(?:及时)?取消(?:订阅|续费)|忘记取消会扣|\bauto[\s-]?renew(?:s|al|ing)?\b|\bautomatically\s+renew(?:s|ed)?\b|\bbilled\s+(?:monthly|annually|yearly|after\s+(?:the\s+)?trial)\b/i;
+  /自动续费|自动扣费|自动扣款|自动转付费|到期自动(?:扣|续)|开通即扣(?:款|费)|订阅即扣(?:款|费)|记得(?:及时)?取消(?:订阅|续费)|忘记取消会扣|\bauto[\s-]?renew(?:s|al|ing)?\b|\bautomatically\s+renew(?:s|ed)?\b|\bbilled\s+(?:monthly|annually|yearly|after\s+(?:the\s+)?trial)\b/i;
 
 const NEG_REALNAME_RE =
   /(?:无需|无须|不用|不必|不需要|免|不需)\s*(?:进行|完成|做|填写|提交|提供|任何|\s)*(?:国内)?(?:实名(?:认证|核验|验证)?|身份(?:证)?(?:认证|验证|核验)?|人脸(?:识别)?|刷脸)|\bno\s+kyc\b/gi;

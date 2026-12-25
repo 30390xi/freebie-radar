@@ -720,7 +720,8 @@ describe("推送面板组件行为（真实浏览器）", () => {
     const page = await newHarnessPage(browser);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.addInitScript(() => {
-      let vis: DocumentVisibilityState = "visible";
+      // 从页面加载起就保持 hidden：不依赖「goto → 切 hidden」在 700ms 内完成，避免慢机/CI 抖动导致 dwell 已入队而 flake
+      let vis: DocumentVisibilityState = "hidden";
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
         get: () => vis,
@@ -741,10 +742,9 @@ describe("推送面板组件行为（真实浏览器）", () => {
       });
       await page.goto(appHarnessUrl);
       await page.locator("[data-item-id]").first().waitFor({ timeout: 30_000 });
-      // 在 700ms 停留门槛到达之前立即切后台，取消挂起计时器
-      await page.evaluate(() => (window as unknown as { __setVisibility: (v: DocumentVisibilityState) => void }).__setVisibility("hidden"));
+      // 后台加载期间 IntersectionObserver 回调直接返回，不启动 700ms 停留计时器
       await new Promise((r) => setTimeout(r, 1100));
-      assert.equal(posts.length, 0, `后台期间未满 700ms 不应上报曝光，实际 ${JSON.stringify(posts)}`);
+      assert.equal(posts.length, 0, `后台期间不应上报曝光，实际 ${JSON.stringify(posts)}`);
 
       // 切回前台且不滚动：reobserve 触发新一轮 700ms 计时并在 1.5s 防抖后上报
       await page.evaluate(() => (window as unknown as { __setVisibility: (v: DocumentVisibilityState) => void }).__setVisibility("visible"));

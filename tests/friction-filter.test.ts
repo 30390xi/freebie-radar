@@ -110,6 +110,7 @@ test("guessFriction 准确识别 6 类门槛并避开显式否定、非银行卡
   assert.deepEqual(guessFriction("无需任何实名认证"), []);
   assert.deepEqual(guessFriction("无需提供信用卡"), []);
   assert.deepEqual(guessFriction("可随时取消自动续费"), []);
+  assert.deepEqual(guessFriction("支持随时取消续费，不扣费"), []);
 
   // Review P2-2 正例：常见带量词 / 简称写法不得漏标
   assert.deepEqual(guessFriction("需要一张海外信用卡"), ["card_required"]);
@@ -135,6 +136,33 @@ test("guessFriction 准确识别 6 类门槛并避开显式否定、非银行卡
   assert.deepEqual(
     guessFriction("某活动需绑卡领立减金", "", { category: "bankcard", kind: "freebie" }),
     ["card_required"],
+  );
+});
+
+test("「随时取消自动续费」否定剥离不得吞掉后续扣费语义（Review #147 边界）", () => {
+  // 逗号后紧跟扣费语义：分句边界内仍应标出 auto_renew
+  assert.deepEqual(guessFriction("可随时取消自动续费，开通即扣款"), ["auto_renew"]);
+  assert.deepEqual(guessFriction("本服务可随时取消自动续费，试用 7 天后自动扣费"), ["auto_renew"]);
+  // 同一分句内紧跟扣费语义：不得剥离「自动续费」
+  assert.deepEqual(guessFriction("可随时取消自动续费但开通即扣款"), ["auto_renew"]);
+  // 纯粹的安抚/否定表达仍然不标
+  assert.deepEqual(guessFriction("可随时取消自动续费"), []);
+  assert.deepEqual(guessFriction("支持随时取消续费，不扣费"), []);
+  assert.deepEqual(
+    resolveItemFriction({
+      ai: { keep: true, friction: ["auto_renew"] },
+      title: "可随时取消自动续费",
+      kind: "freebie",
+    }),
+    [],
+  );
+  assert.deepEqual(
+    resolveItemFriction({
+      ai: { keep: true, friction: ["auto_renew"] },
+      title: "可随时取消自动续费，开通即扣款",
+      kind: "freebie",
+    }),
+    ["auto_renew"],
   );
 });
 
