@@ -59,4 +59,95 @@ void main() {
       );
     });
   });
+
+  group('pickLatestRelease', () {
+    test('跳过无 APK 的更高版本纯 Web Release，选后面带 APK 的版本', () {
+      final picked = pickLatestRelease([
+        _release('v1.17.0'), // 纯站点发版，没有 assets
+        _release('v1.16.3', assets: [
+          {'name': 'radar-1.16.3-universal.apk'},
+        ]),
+      ]);
+      expect(picked.tagName, 'v1.16.3');
+      expect(isNewer(picked.tagName, '1.16.3'), isFalse);
+    });
+
+    test('多条都带 APK 时选列表里第一个（最新）的', () {
+      final picked = pickLatestRelease([
+        _release('v1.17.0'), // 无 APK
+        _release('v1.16.9'), // 无 APK
+        _release('v1.16.5', assets: [
+          {'name': 'radar-1.16.5-universal.apk'},
+        ]),
+        _release('v1.16.0', assets: [
+          {'name': 'radar-1.16.0-universal.apk'},
+        ]),
+      ]);
+      expect(picked.tagName, 'v1.16.5');
+    });
+
+    test('跳过 draft / prerelease，即使带 APK', () {
+      final picked = pickLatestRelease([
+        _release('v1.18.0', draft: true, assets: [
+          {'name': 'radar-1.18.0-universal.apk'},
+        ]),
+        _release('v1.17.0', prerelease: true, assets: [
+          {'name': 'radar-1.17.0-universal.apk'},
+        ]),
+        _release('v1.16.4', assets: [
+          {'name': 'radar-1.16.4-universal.apk'},
+        ]),
+      ]);
+      expect(picked.tagName, 'v1.16.4');
+    });
+
+    test('assets 为空列表、缺 assets 字段、只有非 .apk 附件都视为无 APK 跳过', () {
+      final picked = pickLatestRelease([
+        _release('v1.17.3', assets: []),
+        _release('v1.17.2'),
+        _release('v1.17.1', assets: [
+          {'name': 'radar-1.17.1-universal.apk.sha256'},
+          {'name': 'source.tar.gz'},
+        ]),
+        _release('v1.16.3', assets: [
+          {'name': 'radar-1.16.3-universal.apk'},
+        ]),
+      ]);
+      expect(picked.tagName, 'v1.16.3');
+    });
+
+    test('空数组或 20 条全是无 APK 的 Release 抛 FormatException', () {
+      expect(
+        () => pickLatestRelease([]),
+        throwsA(isA<FormatException>()),
+      );
+      final noApk = List.generate(20, (i) => _release('v1.${30 - i}.0'));
+      expect(
+        () => pickLatestRelease(noApk),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('回包不是 JSON 数组时抛 FormatException', () {
+      expect(
+        () => pickLatestRelease({'tag_name': 'v1.16.3'}),
+        throwsA(isA<FormatException>()),
+      );
+    });
+  });
 }
+
+Map<String, dynamic> _release(
+  String tag, {
+  List<dynamic>? assets,
+  bool draft = false,
+  bool prerelease = false,
+}) =>
+    {
+      'tag_name': tag,
+      'html_url': 'https://example.test/$tag',
+      'body': '',
+      'draft': draft,
+      'prerelease': prerelease,
+      'assets': ?assets,
+    };

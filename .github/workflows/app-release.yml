@@ -22,13 +22,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  apk:
+  check:
     if: >-
       github.repository == 'ZiChuanLan/freebie-radar' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 默认 fetch-depth 1 拿不到历史 tag，git diff 必挂
+          fetch-depth: 0
+          # workflow_run 的 head_branch 就是 tag；dispatch 时是分支名
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+
+      - name: 判断 app/ 自上一个 tag 起是否有变更
+        id: diff
+        env:
+          CURRENT_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "手动触发（workflow_dispatch），强制构建 APK。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          PREV_TAG="$(git tag --merged HEAD -l 'v*' --sort=-version:refname | grep -vxF "$CURRENT_TAG" | head -1 || true)"
+          if [ -z "$PREV_TAG" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "找不到 $CURRENT_TAG 之前的 tag，按 app/ 有变更处理。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set +e
+          git diff --quiet "$PREV_TAG" HEAD -- app/
+          DIFF_RC=$?
+          set -e
+          if [ "$DIFF_RC" -eq 0 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "app/ 自 $PREV_TAG 起无变更，跳过 APK 构建与 Release 挂载（手动 workflow_dispatch 可强制出包）。" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$DIFF_RC" -eq 1 ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "app/ 自 $PREV_TAG 起有变更，继续构建 APK。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::git diff 失败，退出码 $DIFF_RC"
+            exit "$DIFF_RC"
+          fi
+
+  apk:
+    needs: check
+    if: >-
+      github.repository == 'ZiChuanLan/freebie-radar' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'v'))) &&
+      needs.check.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

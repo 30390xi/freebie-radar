@@ -4,12 +4,13 @@ import 'dart:io';
 
 /// GitHub Release 检查更新。
 ///
-/// 只做一件事：拉一次 `releases/latest`，把远端版本和本地版本比一比。
+/// 拉一次 `releases?per_page=20`，按接口顺序找最近一个真正带 APK 的正式 Release
+/// （跳过 draft / prerelease 以及没有 APK 的纯站点发版），把它的版本和本地版本比一比。
 /// 不缓存、不轮询，用户点「检查更新」才请求（见 profile_page.dart）。
 ///
 /// GitHub API 要求带 `User-Agent`，否则直接 403，所以请求里显式设了一个。
-const String releasesLatestApi =
-    'https://api.github.com/repos/ZiChuanLan/freebie-radar/releases/latest';
+const String releasesListApi =
+    'https://api.github.com/repos/ZiChuanLan/freebie-radar/releases?per_page=20';
 const String releasesPageUrl =
     'https://github.com/ZiChuanLan/freebie-radar/releases';
 const Duration releaseCheckTimeout = Duration(seconds: 8);
@@ -46,14 +47,41 @@ class LatestRelease {
   }
 }
 
-/// 拉取最新的 Release。失败（连不上 / 超时 / 非 2xx / 不是合法 JSON）就抛异常，
-/// 由调用方统一给「检查更新失败」的提示，不在这里加工话术。
+/// 从 `releases` 列表里挑出最近一个带 APK 的正式 Release。
+///
+/// 跳过 draft / prerelease，以及 assets 里没有 `.apk` 的纯站点 Release；
+/// 全部都不满足时抛 [FormatException]，由调用方统一给「检查更新失败」的提示。
+LatestRelease pickLatestRelease(dynamic decoded) {
+  if (decoded is! List) {
+    throw const FormatException('GitHub Release 回包不是 JSON 数组');
+  }
+  for (final item in decoded) {
+    if (item is! Map<String, dynamic>) continue;
+    if (!_hasApkAsset(item)) continue;
+    return LatestRelease.fromJson(item);
+  }
+  throw const FormatException('最近 20 条 GitHub Release 里没有带 APK 的正式版本');
+}
+
+bool _hasApkAsset(Map<String, dynamic> json) {
+  if (json['draft'] == true || json['prerelease'] == true) return false;
+  final assets = json['assets'];
+  if (assets is! List) return false;
+  return assets.any((asset) =>
+      asset is Map &&
+      asset['name'] is String &&
+      (asset['name'] as String).endsWith('.apk'));
+}
+
+/// 拉取最近一个带 APK 的正式 Release。失败（连不上 / 超时 / 非 2xx / 不是合法 JSON /
+/// 列表里没有带 APK 的 Release）就抛异常，由调用方统一给「检查更新失败」的提示，
+/// 不在这里加工话术。
 Future<LatestRelease> fetchLatestRelease({
   Duration timeout = releaseCheckTimeout,
 }) async {
   final client = HttpClient()..connectionTimeout = timeout;
   try {
-    final request = await client.openUrl('GET', Uri.parse(releasesLatestApi));
+    final request = await client.openUrl('GET', Uri.parse(releasesListApi));
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
     request.headers.set(HttpHeaders.userAgentHeader, 'freebie-radar-app');
@@ -64,11 +92,7 @@ Future<LatestRelease> fetchLatestRelease({
     }
 
     final text = await response.transform(utf8.decoder).join();
-    final decoded = jsonDecode(text);
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('GitHub Release 回包不是 JSON 对象');
-    }
-    return LatestRelease.fromJson(decoded);
+    return pickLatestRelease(jsonDecode(text));
   } finally {
     client.close(force: true);
   }
