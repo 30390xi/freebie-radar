@@ -187,6 +187,11 @@ test("scrypt 往返：正确密码通过、错误密码失败、坏哈希不抛�
   assert.equal(await pw.verifyPassword("wrong password", hash), false);
   assert.equal(await pw.verifyPassword("anything", "not-a-hash"), false);
   assert.equal(await pw.verifyPassword("anything", "scrypt$16384$8$1$$"), false);
+  // 参数在接受区间内、但 scrypt 本身跑不了的坏哈希也必须返回 false 而不是抛错：
+  // N 不是 2 的幂，以及参数需要的内存远超校验时传的 maxmem。
+  const [, , , , salt, digest] = hash.split("$");
+  assert.equal(await pw.verifyPassword("anything", `scrypt$10000$8$1$${salt}$${digest}`), false);
+  assert.equal(await pw.verifyPassword("anything", `scrypt$1048576$32$16$${salt}$${digest}`), false);
 });
 
 test("登录：本地账号正确密码下发会话；用户名大小写不敏感", async () => {

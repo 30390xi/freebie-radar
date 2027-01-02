@@ -78,6 +78,13 @@ function parseHash(stored: string): ParsedHash | null {
   const p = Number(parts[3]);
   if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)) return null;
   if (N < 1024 || N > 1_048_576 || r < 1 || r > 32 || p < 1 || p > 16) return null;
+  // scrypt itself rejects a non-power-of-two N, and parameters whose memory
+  // (about 128 * r * (N + p) bytes) exceeds the maxmem the verifier passes.
+  // Both shapes are inside the ranges above, so without these checks a
+  // corrupted or imported stored hash makes verifyPassword throw instead of
+  // returning false as documented.
+  if ((N & (N - 1)) !== 0) return null;
+  if (128 * r * (N + p) > MAXMEM) return null;
   try {
     const salt = Buffer.from(parts[4]!, "base64url");
     const hash = Buffer.from(parts[5]!, "base64url");
@@ -94,12 +101,19 @@ function parseHash(stored: string): ParsedHash | null {
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const parsed = parseHash(stored);
   if (!parsed) return false;
-  const computed = await scrypt(password, parsed.salt, parsed.hash.length, {
-    N: parsed.N,
-    r: parsed.r,
-    p: parsed.p,
-    maxmem: MAXMEM,
-  });
+  let computed: Buffer;
+  try {
+    computed = await scrypt(password, parsed.salt, parsed.hash.length, {
+      N: parsed.N,
+      r: parsed.r,
+      p: parsed.p,
+      maxmem: MAXMEM,
+    });
+  } catch {
+    // Any other scrypt rejection of stored parameters is still bad data,
+    // not a server error: same false as an unrecognised format.
+    return false;
+  }
   if (computed.length !== parsed.hash.length) return false;
   return timingSafeEqual(computed, parsed.hash);
 }
