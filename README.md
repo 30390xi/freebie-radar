@@ -90,7 +90,7 @@ docker run -d --name radar --restart unless-stopped \
 用 compose 更省事（可固定版本、可带 FlareSolverr）：
 
 ```bash
-git clone https://github.com/ZiChuanLan/Resource-radar.git && cd freebie-radar
+git clone https://github.com/ZiChuanLan/Resource-radar.git freebie-radar && cd freebie-radar
 cp .env.example .env      # 填 ADMIN_TOKEN / 代理 / Telegram
 docker compose pull && docker compose up -d
 ```

@@ -100,7 +100,7 @@ docker run -d --name radar --restart unless-stopped \
 Or pin a version through `RADAR_IMAGE` in `.env` (`latest` / `v1.1.4` / a git short SHA) so Compose pulls instead of building:
 
 ```bash
-git clone https://github.com/ZiChuanLan/Resource-radar.git
+git clone https://github.com/ZiChuanLan/Resource-radar.git freebie-radar
 cd freebie-radar
 
 # Optional: customize ADMIN_TOKEN, Telegram bot, proxy, AI, etc.
@@ -148,7 +148,7 @@ Data persists in `./data/radar.db` (mounted at `/data/radar.db`). Upgrades: `doc
 ### From Source (Node.js ≥ 22.5 + pnpm 10)
 
 ```bash
-git clone https://github.com/ZiChuanLan/Resource-radar.git
+git clone https://github.com/ZiChuanLan/Resource-radar.git freebie-radar
 cd freebie-radar
 
 pnpm install

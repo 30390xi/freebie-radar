@@ -123,7 +123,7 @@ docker run -d --name radar --restart unless-stopped \
 `.env` の `RADAR_IMAGE` でバージョンを固定すれば（`latest` / `v1.1.4` / git 短縮 SHA）、Compose はビルドせず pull します：
 
 ```bash
-git clone https://github.com/ZiChuanLan/Resource-radar.git
+git clone https://github.com/ZiChuanLan/Resource-radar.git freebie-radar
 cd freebie-radar
 
 # 任意：環境変数をコピーして編集（ADMIN_TOKEN 管理パスワード、Telegram プッシュ通知、AI など）
@@ -172,7 +172,7 @@ docker compose logs -f --tail 50
 ### 方法 2：ソースから実行（Node.js ≥ 22.5 + pnpm 10）
 
 ```bash
-git clone https://github.com/ZiChuanLan/Resource-radar.git
+git clone https://github.com/ZiChuanLan/Resource-radar.git freebie-radar
 cd freebie-radar
 
 pnpm install
